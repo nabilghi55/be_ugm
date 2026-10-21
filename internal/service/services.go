@@ -526,10 +526,6 @@ func (s *Service) CreatePawnTransaction(ctx context.Context, req dto.CreatePawnT
 	}
 
 	interestRate := req.InterestRate
-	if interestRate <= 0 && req.InterestAmount <= 0 {
-		interestRate = 10.0 // Bunga standar 10% per 10 hari
-	}
-
 	interestAmount := req.InterestAmount
 	if interestAmount <= 0 && interestRate > 0 {
 		interestAmount = int64(float64(req.PrincipalAmount) * (interestRate / 100.0))
