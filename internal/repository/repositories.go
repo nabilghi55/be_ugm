@@ -256,6 +256,7 @@ func (r *Repository) GetPawnTransactionByID(ctx context.Context, id uuid.UUID) (
 		Preload("Appraisal.Asset.Photos").
 		Preload("Disbursement").
 		Preload("Payments").
+		Preload("Extensions").
 		Where("id = ?", id).First(&tx).Error
 	if err != nil {
 		return nil, err
@@ -278,7 +279,14 @@ func (r *Repository) ListPawnTransactions(ctx context.Context, status, search st
 	}
 
 	query.Count(&total)
-	err := query.Preload("Customer").Preload("Branch").Preload("Appraisal").Preload("Appraisal.Asset").Offset(offset).Limit(limit).Order("created_at DESC").Find(&txs).Error
+	err := query.Preload("Customer").
+		Preload("Branch").
+		Preload("Appraisal").
+		Preload("Appraisal.Asset").
+		Preload("Appraisal.Asset.Category").
+		Preload("Payments").
+		Preload("Extensions").
+		Offset(offset).Limit(limit).Order("created_at DESC").Find(&txs).Error
 	return txs, total, err
 }
 

@@ -71,7 +71,7 @@ func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
 				pawns.GET("", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.ListPawnTransactions)
 				pawns.POST("", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "MANAGER"), h.CreatePawnTransaction)
 				pawns.GET("/:id", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.GetPawnTransaction)
-				pawns.POST("/:id/approve", middleware.RBACMiddleware("SUPER_ADMIN", "APPRAISER", "MANAGER"), h.ApprovePawnTransaction)
+				pawns.POST("/:id/approve", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "MANAGER"), h.ApprovePawnTransaction)
 				pawns.POST("/:id/disburse", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.DisburseLoan)
 				pawns.GET("/:id/payment-calc", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.CalculatePayment)
 				pawns.POST("/:id/payments", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.ProcessPayment)

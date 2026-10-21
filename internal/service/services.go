@@ -331,6 +331,9 @@ func (s *Service) CreateAsset(ctx context.Context, req dto.CreateAssetRequest, a
 		Color:               req.Color,
 		Specification:       req.Specification,
 		Accessories:         req.Accessories,
+		LicensePlate:        req.LicensePlate,
+		ChassisNumber:       req.ChassisNumber,
+		EngineNumber:        req.EngineNumber,
 		PhysicalCondition:   req.PhysicalCondition,
 		FunctionalCondition: req.FunctionalCondition,
 		PurchasePrice:       req.PurchasePrice,
@@ -510,13 +513,26 @@ func (s *Service) CreatePawnTransaction(ctx context.Context, req dto.CreatePawnT
 	loanDate := time.Now()
 	tenor := req.TenorDays
 	if tenor <= 0 {
-		tenor = 30
+		tenor = 10 // Siklus gadai standar 10 hari
 	}
 	dueDate := loanDate.AddDate(0, 0, tenor)
 
 	adminFee := req.AdminFee
 	if adminFee <= 0 {
-		adminFee = 50000
+		adminFee = int64(float64(req.PrincipalAmount) * 0.10) // Biaya admin 10% dari pencairan
+		if adminFee <= 0 {
+			adminFee = 50000
+		}
+	}
+
+	interestRate := req.InterestRate
+	if interestRate <= 0 && req.InterestAmount <= 0 {
+		interestRate = 10.0 // Bunga standar 10% per 10 hari
+	}
+
+	interestAmount := req.InterestAmount
+	if interestAmount <= 0 && interestRate > 0 {
+		interestAmount = int64(float64(req.PrincipalAmount) * (interestRate / 100.0))
 	}
 
 	tx := &model.PawnTransaction{
@@ -525,13 +541,14 @@ func (s *Service) CreatePawnTransaction(ctx context.Context, req dto.CreatePawnT
 		BranchID:          branchID,
 		AppraisalID:       appraisal.ID,
 		PrincipalAmount:   req.PrincipalAmount,
-		InterestRate:      req.InterestRate, // 0% by default for Tanpa Bunga & Riba
+		InterestRate:      interestRate,
+		InterestAmount:    interestAmount,
 		AdministrationFee: adminFee,
 		StorageFee:        req.StorageFee,
-		PenaltyRate:       0.00, // 0% Tanpa Denda Keterlambatan
+		PenaltyRate:       0.00,
 		LoanDate:          loanDate,
 		DueDate:           dueDate,
-		GracePeriod:       7,
+		GracePeriod:       3, // Grace period 3 hari setelah 10 hari
 		Status:            "WAITING_APPROVAL",
 		RequestedBy:       &requestedBy,
 	}
@@ -554,9 +571,9 @@ func (s *Service) ApprovePawnTransaction(ctx context.Context, pawnID uuid.UUID, 
 		return nil, fmt.Errorf("transaction status '%s' cannot be approved", pawn.Status)
 	}
 
-	// Check Approval Rules
+	// Check Approval Rules - SUPER_ADMIN, ADMIN, and MANAGER (e.g. Alno) can approve
 	rule, err := s.repo.GetApprovalRuleForAmount(ctx, pawn.PrincipalAmount)
-	if err == nil && userRole != "SUPER_ADMIN" {
+	if err == nil && userRole != "SUPER_ADMIN" && userRole != "ADMIN" {
 		if rule.RequiredRole == "MANAGER" && userRole != "MANAGER" {
 			return nil, errors.New("this loan amount requires MANAGER approval")
 		}
@@ -664,8 +681,11 @@ func (s *Service) CalculatePayment(ctx context.Context, pawnID uuid.UUID) (*dto.
 		return nil, errors.New("pawn transaction not found")
 	}
 
-	// Calculate accumulated interest
+	// Calculate accumulated interest (10% per 10 days, or manual interest_amount if specified)
 	accruedInterest := int64(float64(pawn.PrincipalAmount) * (pawn.InterestRate / 100.0))
+	if pawn.InterestAmount > 0 {
+		accruedInterest = pawn.InterestAmount
+	}
 
 	// Deduct paid components
 	var totalInterestPaid, totalPrincipalPaid int64
@@ -680,6 +700,12 @@ func (s *Service) CalculatePayment(ctx context.Context, pawnID uuid.UUID) (*dto.
 		remainingInterest = 0
 	}
 
+	// Biaya admin 10% dari pokok pencairan
+	adminFee := pawn.AdministrationFee
+	if adminFee <= 0 {
+		adminFee = int64(float64(pawn.PrincipalAmount) * 0.10)
+	}
+
 	// Calculate penalty if overdue
 	now := time.Now()
 	daysOverdue := 0
@@ -692,12 +718,12 @@ func (s *Service) CalculatePayment(ctx context.Context, pawnID uuid.UUID) (*dto.
 		}
 	}
 
-	totalPayoff := remainingPrincipal + remainingInterest + pawn.AdministrationFee + pawn.StorageFee + penaltyFee
+	totalPayoff := remainingPrincipal + remainingInterest + adminFee + pawn.StorageFee + penaltyFee
 
 	return &dto.PaymentCalculationResponse{
 		OutstandingPrincipal: remainingPrincipal,
 		AccruedInterest:      remainingInterest,
-		AdminFee:             pawn.AdministrationFee,
+		AdminFee:             adminFee,
 		StorageFee:           pawn.StorageFee,
 		PenaltyFee:           penaltyFee,
 		DaysOverdue:          daysOverdue,
@@ -759,21 +785,28 @@ func (s *Service) ProcessPayment(ctx context.Context, pawnID uuid.UUID, req dto.
 
 		if req.PaymentType == "EXTENSION_PAYMENT" {
 			oldDueDate := pawn.DueDate
-			newDueDate := oldDueDate.AddDate(0, 0, 30)
+			newDueDate := oldDueDate.AddDate(0, 0, 10) // Perpanjangan 10 hari
+
+			var existingExtCount int64
+			tx.Model(&model.PawnExtension{}).Where("pawn_transaction_id = ?", pawn.ID).Count(&existingExtCount)
 
 			ext := &model.PawnExtension{
 				PawnTransactionID: pawn.ID,
 				PaymentID:         payment.ID,
 				OldDueDate:        oldDueDate,
 				NewDueDate:        newDueDate,
-				DaysExtended:      30,
+				DaysExtended:      10,
+				AdminFeePaid:      adminPaid,
+				InterestPaid:      interestPaid,
+				ExtensionNumber:   int(existingExtCount) + 1,
+				CreatedAt:         time.Now(),
 			}
 			if err := tx.Create(ext).Error; err != nil {
 				return err
 			}
 
 			pawn.DueDate = newDueDate
-			pawn.Status = "EXTENDED"
+			pawn.Status = "ACTIVE" // Tetap aktif setelah perpanjangan sukses dibayar
 			if err := tx.Save(pawn).Error; err != nil {
 				return err
 			}

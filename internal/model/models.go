@@ -124,6 +124,9 @@ type Asset struct {
 	Color               string             `gorm:"type:varchar(30)" json:"color"`
 	Specification       string             `gorm:"type:text" json:"specification"`
 	Accessories         string             `gorm:"type:text" json:"accessories"`
+	LicensePlate        string             `gorm:"type:varchar(30);index" json:"license_plate"`
+	ChassisNumber       string             `gorm:"type:varchar(50)" json:"chassis_number"`
+	EngineNumber        string             `gorm:"type:varchar(50)" json:"engine_number"`
 	PhysicalCondition   string             `gorm:"type:varchar(20)" json:"physical_condition"`
 	FunctionalCondition string             `gorm:"type:varchar(20)" json:"functional_condition"`
 	PurchasePrice       int64              `json:"purchase_price"`
@@ -212,6 +215,7 @@ type PawnTransaction struct {
 	Appraisal        *Appraisal    `gorm:"foreignKey:AppraisalID" json:"appraisal,omitempty"`
 	PrincipalAmount  int64         `gorm:"not null" json:"principal_amount"`
 	InterestRate     float64       `gorm:"type:numeric(5,2);not null" json:"interest_rate"`
+	InterestAmount   int64         `gorm:"default:0" json:"interest_amount"`
 	AdministrationFee int64        `gorm:"not null" json:"administration_fee"`
 	StorageFee       int64         `gorm:"not null" json:"storage_fee"`
 	PenaltyRate      float64       `gorm:"type:numeric(5,2);not null" json:"penalty_rate"`
@@ -226,6 +230,7 @@ type PawnTransaction struct {
 	ApprovalNotes    string        `gorm:"type:text" json:"approval_notes"`
 	Disbursement     *Disbursement `gorm:"foreignKey:PawnTransactionID" json:"disbursement,omitempty"`
 	Payments         []Payment     `gorm:"foreignKey:PawnTransactionID" json:"payments,omitempty"`
+	Extensions       []PawnExtension `gorm:"foreignKey:PawnTransactionID" json:"extensions,omitempty"`
 	CreatedAt        time.Time     `json:"created_at"`
 	UpdatedAt        time.Time     `json:"updated_at"`
 }
@@ -260,13 +265,18 @@ type Payment struct {
 }
 
 type PawnExtension struct {
-	ID                uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
-	PawnTransactionID uuid.UUID `gorm:"type:uuid;not null" json:"pawn_transaction_id"`
-	PaymentID         uuid.UUID `gorm:"type:uuid;not null" json:"payment_id"`
-	OldDueDate        time.Time `gorm:"type:date;not null" json:"old_due_date"`
-	NewDueDate        time.Time `gorm:"type:date;not null" json:"new_due_date"`
-	DaysExtended      int       `gorm:"default:30" json:"days_extended"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                uuid.UUID        `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	PawnTransactionID uuid.UUID        `gorm:"type:uuid;not null" json:"pawn_transaction_id"`
+	PawnTransaction   *PawnTransaction `gorm:"foreignKey:PawnTransactionID" json:"pawn_transaction,omitempty"`
+	PaymentID         uuid.UUID        `gorm:"type:uuid;not null" json:"payment_id"`
+	Payment           *Payment         `gorm:"foreignKey:PaymentID" json:"payment,omitempty"`
+	OldDueDate        time.Time        `gorm:"type:date;not null" json:"old_due_date"`
+	NewDueDate        time.Time        `gorm:"type:date;not null" json:"new_due_date"`
+	DaysExtended      int              `gorm:"default:10" json:"days_extended"`
+	AdminFeePaid      int64            `gorm:"default:0" json:"admin_fee_paid"`
+	InterestPaid      int64            `gorm:"default:0" json:"interest_paid"`
+	ExtensionNumber   int              `gorm:"default:1" json:"extension_number"`
+	CreatedAt         time.Time        `json:"created_at"`
 }
 
 type AssetRelease struct {

@@ -244,6 +244,14 @@ func SeedInitialData(db *gorm.DB) {
 			Role:     "CASHIER",
 			BranchID: &branchID1,
 		},
+		{
+			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000080"),
+			Username: "alno",
+			FullName: "Alno (Supervisor & Approval Pusat)",
+			Email:    "alno@samplegadai.com",
+			Role:     "MANAGER",
+			BranchID: &branchID1,
+		},
 	}
 
 	for _, u := range usersToSeed {
@@ -287,6 +295,7 @@ func SeedInitialData(db *gorm.DB) {
 	catID2 := uuid.MustParse("00000000-0000-0000-0000-000000000004")
 	catID3 := uuid.MustParse("00000000-0000-0000-0000-000000000005")
 	catID4 := uuid.MustParse("00000000-0000-0000-0000-000000000006")
+	catID5 := uuid.MustParse("00000000-0000-0000-0000-000000000007")
 
 	var catCount int64
 	db.Model(&model.AssetCategory{}).Count(&catCount)
@@ -295,10 +304,18 @@ func SeedInitialData(db *gorm.DB) {
 		db.Create(&model.AssetCategory{ID: catID2, Name: "Laptop", LTVPercent: 65.00, IsActive: true})
 		db.Create(&model.AssetCategory{ID: catID3, Name: "Kamera", LTVPercent: 60.00, IsActive: true})
 		db.Create(&model.AssetCategory{ID: catID4, Name: "Emas", LTVPercent: 85.00, IsActive: true})
+		db.Create(&model.AssetCategory{ID: catID5, Name: "Kendaraan", LTVPercent: 75.00, IsActive: true})
+	} else {
+		// Ensure Kendaraan category exists
+		var kendCat model.AssetCategory
+		if err := db.Where("name = ?", "Kendaraan").First(&kendCat).Error; err != nil {
+			db.Create(&model.AssetCategory{ID: catID5, Name: "Kendaraan", LTVPercent: 75.00, IsActive: true})
+		}
 	}
 
 	// Ensure default category checklists exist for each category
 	categoryChecklistsNameMap := map[string][]string{
+		"Kendaraan":  {"Kesesuaian Nomor Plat Polisi", "Kesesuaian Nomor Rangka", "Kesesuaian Nomor Mesin", "Kelengkapan STNK Asli", "Kelengkapan BPKB & Faktur", "Kondisi Fisik Bodi", "Kondisi Mesin & Suara", "Kelistrikan & Kunci Kontak"},
 		"Smartphone": {"Layar & LCD", "Touchscreen", "Kamera Depan", "Kamera Belakang", "Speaker & Microphone", "Kesehatan Baterai", "Port Charging", "WiFi & Bluetooth", "Sinyal SIM", "Fingerprint / Face ID", "Kondisi Fisik Casing", "Kesesuaian IMEI"},
 		"Laptop":     {"Display & LCD", "Keyboard & Trackpad", "Charger Original", "Daya Baterai", "Port USB / HDMI / Type-C", "Kekuatan Engsel / Hinge", "WiFi, Audio & Webcam", "Kondisi Fisik Casing"},
 		"Kamera":     {"Sensor & Lensa Optik", "Flash & Autofocus System", "Tombol Shutter & Controller", "Layar LCD Flip / Viewfinder", "Slot Memory Card", "Baterai & Charger Original", "Kondisi Fisik Body"},

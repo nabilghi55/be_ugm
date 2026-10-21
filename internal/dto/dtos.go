@@ -143,6 +143,9 @@ type CreateAssetRequest struct {
 	Color               string                   `json:"color"`
 	Specification       string                   `json:"specification"`
 	Accessories         string                   `json:"accessories"`
+	LicensePlate        string                   `json:"license_plate"`
+	ChassisNumber       string                   `json:"chassis_number"`
+	EngineNumber        string                   `json:"engine_number"`
 	PhysicalCondition   string                   `json:"physical_condition" binding:"required"`
 	FunctionalCondition string                   `json:"functional_condition" binding:"required"`
 	PurchasePrice       int64                    `json:"purchase_price"`
@@ -224,6 +227,7 @@ type CreatePawnTransactionRequest struct {
 	AppraisalID     uuid.UUID `json:"appraisal_id"`
 	PrincipalAmount int64     `json:"principal_amount" binding:"required"`
 	InterestRate    float64   `json:"interest_rate"`
+	InterestAmount  int64     `json:"interest_amount"`
 	AdminFee        int64     `json:"administration_fee"`
 	StorageFee      int64     `json:"storage_fee"`
 	TenorDays       int       `json:"tenor_days"`
