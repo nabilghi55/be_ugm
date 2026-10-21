@@ -451,8 +451,30 @@ func (s *Service) CreatePawnTransaction(ctx context.Context, req dto.CreatePawnT
 		if err != nil || appraisal == nil {
 			// Try looking up if req.AppraisalID is actually an AssetID
 			var assetApp model.Appraisal
-			if errAssetApp := s.repo.DB().WithContext(ctx).Where("asset_id = ?", req.AppraisalID).Order("created_at DESC").First(&assetApp).Error; errAssetApp == nil {
+			if errAssetApp := s.repo.DB().WithContext(ctx).Where("asset_id = ?", req.AppraisalID).Order("appraised_at DESC").First(&assetApp).Error; errAssetApp == nil {
 				appraisal = &assetApp
+			} else {
+				// The asset exists, but has no appraisal record yet! Create appraisal for this newly created asset
+				var targetAsset model.Asset
+				if errTarget := s.repo.DB().WithContext(ctx).Where("id = ?", req.AppraisalID).First(&targetAsset).Error; errTarget == nil {
+					newApp := &model.Appraisal{
+						ID:                  uuid.New(),
+						AssetID:             targetAsset.ID,
+						MarketPrice:         req.PrincipalAmount * 10 / 7,
+						MarketPriceMin:      req.PrincipalAmount,
+						MarketPriceMax:      req.PrincipalAmount * 2,
+						MarketConfidence:    90,
+						AdjustedMarketPrice: req.PrincipalAmount * 10 / 7,
+						AppraiserPrice:      req.PrincipalAmount * 10 / 7,
+						LoanToValue:         70.00,
+						MaximumLoan:         req.PrincipalAmount * 2,
+						RecommendedLoan:     req.PrincipalAmount,
+						AppraisedAt:         time.Now(),
+					}
+					if errCreate := s.repo.CreateAppraisal(ctx, newApp); errCreate == nil {
+						appraisal = newApp
+					}
+				}
 			}
 		}
 	}
