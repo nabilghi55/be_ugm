@@ -66,28 +66,29 @@ func NewMinioStorage(cfg *config.Config) *MinioStorage {
 }
 
 func (m *MinioStorage) GeneratePresignedUploadURL(ctx context.Context, objectKey string, expiresMinutes int) (string, error) {
-	if m.Client == nil {
-		return fmt.Sprintf("http://localhost:8080/api/v1/storage/mock-upload/%s", objectKey), nil
+	if m.Client == nil || m.PresignClient == nil {
+		return "", fmt.Errorf("MinIO client tidak tersedia")
 	}
 
 	presignedURL, err := m.PresignClient.PresignedPutObject(ctx, m.BucketName, objectKey, time.Duration(expiresMinutes)*time.Minute)
 	if err != nil {
-		log.Printf("MinIO PresignedPutObject warning: %v. Falling back to dev mock upload URL.", err)
-		return fmt.Sprintf("http://localhost:8080/api/v1/storage/mock-upload/%s", objectKey), nil
+		return "", fmt.Errorf("membuat URL upload MinIO: %w", err)
 	}
 	return presignedURL.String(), nil
 }
 
 func (m *MinioStorage) GeneratePresignedViewURL(ctx context.Context, objectKey string, expiresMinutes int) (string, error) {
-	if m.Client == nil || objectKey == "" {
-		return "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=400&q=80", nil
+	if objectKey == "" {
+		return "", nil
+	}
+	if m.Client == nil || m.PresignClient == nil {
+		return "", fmt.Errorf("MinIO client tidak tersedia")
 	}
 
 	reqParams := make(url.Values)
 	presignedURL, err := m.PresignClient.PresignedGetObject(ctx, m.BucketName, objectKey, time.Duration(expiresMinutes)*time.Minute, reqParams)
 	if err != nil {
-		log.Printf("MinIO PresignedGetObject warning: %v. Using fallback sample photo.", err)
-		return "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=400&q=80", nil
+		return "", fmt.Errorf("membuat URL tampilan MinIO: %w", err)
 	}
 	return presignedURL.String(), nil
 }

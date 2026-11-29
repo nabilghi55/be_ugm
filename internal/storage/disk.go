@@ -26,7 +26,7 @@ type DiskStorage struct {
 const objectURLPrefix = "/api/v1/storage/objects/"
 
 // Keys look like "ktp/1730000000_ab12cd34.jpg" (see Service.GeneratePresignedUpload).
-var objectKeyPattern = regexp.MustCompile(`^[a-z0-9-]+/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|pdf|mp4|mov|webm)$`)
+var objectKeyPattern = regexp.MustCompile(`^[a-z0-9-]+/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|pdf|mp4|mov|webm|3gp)$`)
 
 func NewDiskStorage(uploadDir, secret string) *DiskStorage {
 	return &DiskStorage{root: filepath.Join(uploadDir, "objects"), secret: []byte(secret)}

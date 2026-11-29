@@ -18,7 +18,7 @@ const (
 
 var objectContentTypes = map[string]bool{
 	"image/jpeg": true, "image/png": true, "image/webp": true, "application/pdf": true,
-	"video/mp4": true, "video/quicktime": true, "video/webm": true,
+	"video/mp4": true, "video/quicktime": true, "video/webm": true, "video/3gpp": true,
 }
 
 // ObjectHandler serves the signed URLs issued by storage.DiskStorage. Access is granted by the URL's
@@ -43,7 +43,7 @@ func (o *ObjectHandler) Upload(c *gin.Context) {
 	}
 	contentType := strings.TrimSpace(strings.Split(c.GetHeader("Content-Type"), ";")[0])
 	if !objectContentTypes[contentType] {
-		utils.ErrorResponse(c, http.StatusUnsupportedMediaType, "File harus berupa foto (jpg/png/webp), pdf, atau video (mp4/mov/webm)", nil)
+		utils.ErrorResponse(c, http.StatusUnsupportedMediaType, "File harus berupa foto (jpg/png/webp), pdf, atau video (mp4/mov/webm/3gp)", nil)
 		return
 	}
 	limit, limitText := int64(maxObjectSize), "10 MB"

@@ -57,3 +57,18 @@ func TestDiskStorageRoundTrip(t *testing.T) {
 		t.Error("path traversal key accepted")
 	}
 }
+
+func TestDiskStorageAcceptsSupportedVideoExtensions(t *testing.T) {
+	d := NewDiskStorage(t.TempDir(), "secret")
+	ctx := context.Background()
+	for _, key := range []string{
+		"pawn-media/video.mp4",
+		"pawn-media/video.mov",
+		"pawn-media/video.webm",
+		"pawn-media/video.3gp",
+	} {
+		if _, err := d.GeneratePresignedUploadURL(ctx, key, 5); err != nil {
+			t.Errorf("supported video key %q rejected: %v", key, err)
+		}
+	}
+}
