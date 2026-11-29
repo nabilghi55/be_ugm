@@ -76,6 +76,7 @@ func AutoMigrateAndSeed(db *gorm.DB) {
 		&model.AssetRelease{},
 		&model.Inventory{},
 		&model.AuditLog{},
+		&model.AppSetting{},
 	)
 	if err != nil {
 		log.Printf("AutoMigrate error: %v", err)
@@ -160,6 +161,9 @@ func SeedInitialData(db *gorm.DB) {
 		}
 	}
 	log.Println("Seeded 5 Kota Padang branches: Nanggalo, Pasar Raya, Azizi, Ulak Karang, Andalas")
+
+	// Default LTV seragam 70% (hanya dibuat jika belum ada; nilai yang sudah diubah pengguna tidak ditimpa)
+	db.Where(model.AppSetting{Key: "ltv_percent"}).Attrs(model.AppSetting{Value: "70"}).FirstOrCreate(&model.AppSetting{})
 
 	// Seed User Accounts
 	hash, _ := utils.HashPassword("Admin123!")
@@ -279,14 +283,8 @@ func SeedInitialData(db *gorm.DB) {
 				log.Printf("Seeded user: %s (%s / Admin123!)\n", u.FullName, u.Username)
 			}
 		} else {
-			db.Model(&model.User{}).Where("id = ?", existing.ID).Updates(map[string]interface{}{
-				"password_hash": hash,
-				"full_name":     u.FullName,
-				"role":          u.Role,
-				"branch_id":     u.BranchID,
-				"is_active":     true,
-			})
-			log.Printf("Updated user password hash & info for %s (%s)\n", u.FullName, u.Username)
+			// User sudah ada: JANGAN reset password / role / status yang mungkin sudah diubah lewat aplikasi
+			log.Printf("User %s sudah ada, dilewati\n", u.Username)
 		}
 	}
 

@@ -72,6 +72,11 @@ type Customer struct {
 	EmergencyContactName          string             `gorm:"type:varchar(100)" json:"emergency_contact_name"`
 	EmergencyContactPhone         string             `gorm:"type:varchar(30)" json:"emergency_contact_phone"`
 	EmergencyContactRelationship  string             `gorm:"type:varchar(50)" json:"emergency_contact_relationship"`
+	// Status risiko nasabah: LANCAR | PERINGATAN | BLACKLIST (BLACKLIST diblokir dari gadai baru)
+	RiskStatus                    string             `gorm:"type:varchar(20);not null;default:'LANCAR'" json:"risk_status"`
+	RiskNote                      string             `gorm:"type:text" json:"risk_note"`
+	RiskUpdatedAt                 *time.Time         `json:"risk_updated_at"`
+	RiskUpdatedBy                 *uuid.UUID         `gorm:"type:uuid" json:"risk_updated_by"`
 	Documents                     []CustomerDocument `gorm:"foreignKey:CustomerID" json:"documents,omitempty"`
 	CreatedAt                     time.Time          `json:"created_at"`
 	UpdatedAt                     time.Time          `json:"updated_at"`
@@ -228,6 +233,9 @@ type PawnTransaction struct {
 	ApprovedByUser   *User         `gorm:"foreignKey:ApprovedBy" json:"approved_by_user,omitempty"`
 	ApprovedAt       *time.Time    `json:"approved_at"`
 	ApprovalNotes    string        `gorm:"type:text" json:"approval_notes"`
+	NotaPrintedAt    *time.Time    `json:"nota_printed_at"` // kapan nota SBG pertama kali dicetak
+	AuctionMarkedAt  *time.Time    `json:"auction_marked_at"` // kapan ditandai Siap Lelang
+	AuctionNote      string        `gorm:"type:text" json:"auction_note"`
 	Disbursement     *Disbursement `gorm:"foreignKey:PawnTransactionID" json:"disbursement,omitempty"`
 	Payments         []Payment     `gorm:"foreignKey:PawnTransactionID" json:"payments,omitempty"`
 	Extensions       []PawnExtension `gorm:"foreignKey:PawnTransactionID" json:"extensions,omitempty"`
@@ -261,6 +269,7 @@ type Payment struct {
 	PaymentMethod     string     `gorm:"type:varchar(30);not null" json:"payment_method"`
 	ReferenceNumber   string     `gorm:"type:varchar(100)" json:"reference_number"`
 	ProcessedBy       *uuid.UUID `gorm:"type:uuid" json:"processed_by"`
+	ReceiptPrintedAt  *time.Time `json:"receipt_printed_at"` // kapan bukti bayar pertama kali dicetak
 	CreatedAt         time.Time  `json:"created_at"`
 }
 
@@ -318,4 +327,12 @@ type AuditLog struct {
 	NewValue  string     `gorm:"type:jsonb" json:"new_value"`
 	IPAddress string     `gorm:"type:varchar(45)" json:"ip_address"`
 	CreatedAt time.Time  `json:"created_at"`
+}
+
+// AppSetting menyimpan pengaturan aplikasi yang bisa diubah pengguna (mis. LTV seragam).
+type AppSetting struct {
+	Key       string     `gorm:"type:varchar(50);primaryKey" json:"key"`
+	Value     string     `gorm:"type:text;not null" json:"value"`
+	UpdatedBy *uuid.UUID `gorm:"type:uuid" json:"updated_by"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }

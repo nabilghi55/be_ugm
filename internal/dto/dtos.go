@@ -26,15 +26,7 @@ type ForgotPasswordRequest struct {
 	Email string `json:"email" binding:"required,email"`
 }
 
-type ResetPasswordRequest struct {
-	Token       string `json:"token" binding:"required"`
-	NewPassword string `json:"new_password" binding:"required,min=6"`
-}
 
-type ChangePasswordRequest struct {
-	OldPassword string `json:"old_password" binding:"required"`
-	NewPassword string `json:"new_password" binding:"required,min=6"`
-}
 
 type UserDTO struct {
 	ID        uuid.UUID  `json:"id"`
@@ -47,22 +39,7 @@ type UserDTO struct {
 	LastLogin *time.Time `json:"last_login_at,omitempty"`
 }
 
-type CreateUserRequest struct {
-	BranchID *uuid.UUID `json:"branch_id"`
-	Username string     `json:"username" binding:"required"`
-	Email    string     `json:"email" binding:"required,email"`
-	Password string     `json:"password" binding:"required,min=6"`
-	FullName string     `json:"full_name" binding:"required"`
-	Role     string     `json:"role" binding:"required"`
-}
 
-type UpdateUserRequest struct {
-	BranchID *uuid.UUID `json:"branch_id"`
-	Email    string     `json:"email"`
-	FullName string     `json:"full_name"`
-	Role     string     `json:"role"`
-	IsActive *bool      `json:"is_active"`
-}
 
 // Branch DTOs
 type BranchDTO struct {
@@ -231,6 +208,14 @@ type CreatePawnTransactionRequest struct {
 	AdminFee        int64     `json:"administration_fee"`
 	StorageFee      int64     `json:"storage_fee"`
 	TenorDays       int       `json:"tenor_days"`
+
+	// Taksiran penaksir (dipakai bersama AssetID dari alur Gadai Baru).
+	// Plafon = AppraiserPrice x LTV seragam (dari pengaturan), dihitung di server.
+	AssetID                    uuid.UUID `json:"asset_id"`
+	AppraiserPrice             int64     `json:"appraiser_price"`
+	MarketReference            int64     `json:"market_reference"`
+	ConditionAdjustmentPercent float64   `json:"condition_adjustment_percent"`
+	AppraiserNotes             string    `json:"appraiser_notes"`
 }
 
 type ApprovalActionRequest struct {
@@ -254,6 +239,18 @@ type PaymentCalculationResponse struct {
 	PenaltyFee           int64 `json:"penalty_fee"`
 	DaysOverdue          int   `json:"days_overdue"`
 	TotalPayoff          int64 `json:"total_payoff"`
+
+	// Skema periode 10 hari
+	PeriodFee       int64  `json:"period_fee"`        // biaya admin per periode (10% pokok)
+	PeriodsBehind   int    `json:"periods_behind"`    // periode yang sudah lewat jatuh tempo
+	ExtensionsUsed  int    `json:"extensions_used"`   // perpanjangan yang sudah dibayar
+	ExtensionsLeft  int    `json:"extensions_left"`   // sisa kesempatan perpanjangan
+	MaxExtensions   int    `json:"max_extensions"`    // batas perpanjangan (3)
+	NextPeriodStart string `json:"next_period_start"` // periode perpanjangan berikutnya
+	NextPeriodEnd   string `json:"next_period_end"`
+	GraceDays       int    `json:"grace_days"`
+	FinalDeadline   string `json:"final_deadline"`   // akhir periode perpanjangan ke-3 (batas terakhir)
+	AuctionEligible bool   `json:"auction_eligible"` // sudah lewat batas terakhir -> boleh ditandai Siap Lelang
 }
 
 type CreatePaymentRequest struct {
@@ -265,6 +262,8 @@ type CreatePaymentRequest struct {
 
 // Asset Release DTOs
 type AssetReleaseRequest struct {
+	// Nomor nota SBG yang dibawa nasabah (scan QR / ketik), wajib cocok dengan transaksi
+	SBGCode          string `json:"sbg_code" binding:"required"`
 	ReceiverName     string `json:"receiver_name" binding:"required"`
 	ReceiverIDNumber string `json:"receiver_id_number"`
 	ProofObjectKey   string `json:"proof_object_key"`
@@ -283,6 +282,13 @@ type DashboardSummaryResponse struct {
 	TotalCustomers        int64 `json:"total_customers"`
 	StoredAssetsCount     int64 `json:"stored_assets_count"`
 	CompletedLoansCount   int64 `json:"completed_loans_count"`
+
+	// Pendapatan = biaya admin 10% (saat pencairan + tiap perpanjangan / periode telat)
+	IncomeTotal      int64 `json:"income_total"`       // sejak awal
+	IncomeMonth      int64 `json:"income_month"`       // bulan berjalan
+	IncomeAdminAwal  int64 `json:"income_admin_awal"`  // bulan berjalan: admin saat pencairan
+	IncomeExtensions int64 `json:"income_extensions"`  // bulan berjalan: admin perpanjangan & periode telat
+	TodayNetCashOut  int64 `json:"today_net_cash_out"` // uang tunai keluar hari ini (pokok - admin dipotong)
 }
 
 // Audit Log Query DTO
@@ -291,4 +297,135 @@ type AuditLogQuery struct {
 	Action string `json:"action" form:"action"`
 	Page   int    `json:"page" form:"page,default=1"`
 	Limit  int    `json:"limit" form:"limit,default=20"`
+}
+
+// Tandai nota sudah dicetak. Tanpa payment_id = nota SBG transaksi; dengan payment_id = bukti bayar.
+type MarkPrintedRequest struct {
+	PaymentID *uuid.UUID `json:"payment_id"`
+}
+
+// Ubah status risiko nasabah (alasan wajib untuk PERINGATAN / BLACKLIST)
+type UpdateRiskStatusRequest struct {
+	Status string `json:"status" binding:"required,oneof=LANCAR PERINGATAN BLACKLIST"`
+	Note   string `json:"note"`
+}
+
+type AppSettingsResponse struct {
+	LTVPercent float64 `json:"ltv_percent"`
+	GraceDays  int     `json:"grace_days"` // masa tenggang setelah jatuh tempo sebelum masuk periode berikutnya
+}
+
+type UpdateGraceRequest struct {
+	GraceDays *int `json:"grace_days" binding:"required,gte=0,lte=30"`
+}
+
+type AuctionActionRequest struct {
+	Action string `json:"action" binding:"required,oneof=MARK UNMARK"`
+	Note   string `json:"note"`
+}
+
+type UpdateLTVRequest struct {
+	LTVPercent float64 `json:"ltv_percent" binding:"required,gt=0,lte=100"`
+}
+
+// ---------- Admin / laporan ----------
+type ChangePasswordRequest struct {
+	OldPassword string `json:"old_password" binding:"required"`
+	NewPassword string `json:"new_password" binding:"required"`
+}
+
+type CreateUserRequest struct {
+	Username string     `json:"username" binding:"required,min=3"`
+	FullName string     `json:"full_name" binding:"required"`
+	Email    string     `json:"email"`
+	Role     string     `json:"role" binding:"required"`
+	BranchID *uuid.UUID `json:"branch_id"`
+	Password string     `json:"password" binding:"required"`
+}
+
+type UpdateUserRequest struct {
+	FullName string     `json:"full_name" binding:"required"`
+	Role     string     `json:"role" binding:"required"`
+	BranchID *uuid.UUID `json:"branch_id"`
+	IsActive bool       `json:"is_active"`
+}
+
+type AdminResetPasswordRequest struct {
+	NewPassword string `json:"new_password" binding:"required"`
+}
+
+type BranchSummary struct {
+	ID          uuid.UUID `json:"id"`
+	Code        string    `json:"code"`
+	Name        string    `json:"name"`
+	Address     string    `json:"address"`
+	Phone       string    `json:"phone"`
+	IsActive    bool      `json:"is_active"`
+	StaffCount  int64     `json:"staff_count"`
+	ActiveLoans int64     `json:"active_loans"`
+	Outstanding int64     `json:"outstanding"`
+	ItemsStored int64     `json:"items_stored"`
+}
+
+type PaymentRow struct {
+	ID               uuid.UUID  `json:"id"`
+	PaymentNumber    string     `json:"payment_number"`
+	PaymentType      string     `json:"payment_type"`
+	PrincipalPaid    int64      `json:"principal_paid"`
+	InterestPaid     int64      `json:"interest_paid"`
+	AdminPaid        int64      `json:"admin_paid"`
+	StoragePaid      int64      `json:"storage_paid"`
+	PenaltyPaid      int64      `json:"penalty_paid"`
+	TotalAmount      int64      `json:"total_amount"`
+	PaymentMethod    string     `json:"payment_method"`
+	ReceiptPrintedAt *time.Time `json:"receipt_printed_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+	PawnID           uuid.UUID  `json:"pawn_id"`
+	PawnNumber       string     `json:"pawn_number"`
+	CustomerName     string     `json:"customer_name"`
+	ExtensionNumbers string     `json:"extension_numbers"` // perpanjangan ke berapa yang dibayar, mis. "1" atau "2,3"
+}
+
+type BranchReport struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Disbursed   int64  `json:"disbursed"`
+	AdminIncome int64  `json:"admin_income"`
+	FeeIncome   int64  `json:"fee_income"`
+	TotalIncome int64  `json:"total_income"`
+	Outstanding int64  `json:"outstanding"`
+	ItemsStored int64  `json:"items_stored"`
+}
+
+type DailyCashflow struct {
+	Day       string `json:"day"`
+	Disbursed int64  `json:"disbursed"`
+	Collected int64  `json:"collected"`
+}
+
+type CategoryShare struct {
+	Category  string `json:"category"`
+	Count     int64  `json:"count"`
+	Principal int64  `json:"principal"`
+}
+
+// Pendapatan per periode: admin awal, perpanjangan 1, 2, 3 (dan telat di atas batas)
+type PeriodIncome struct {
+	Period int    `json:"period"` // 0 = periode awal, 1..3 = perpanjangan ke-n, 4 = di atas batas (telat)
+	Label  string `json:"label"`
+	Count  int64  `json:"count"`
+	Amount int64  `json:"amount"`
+}
+
+type ReportSummary struct {
+	PeriodIncome     []PeriodIncome  `json:"period_income"`
+	From             string          `json:"from"`
+	To               string          `json:"to"`
+	TotalDisbursed   int64           `json:"total_disbursed"`
+	TotalIncome      int64           `json:"total_income"`
+	TotalOutstanding int64           `json:"total_outstanding"`
+	TotalItemsStored int64           `json:"total_items_stored"`
+	Branches         []BranchReport  `json:"branches"`
+	Daily            []DailyCashflow `json:"daily"`
+	Categories       []CategoryShare `json:"categories"`
 }

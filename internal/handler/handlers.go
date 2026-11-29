@@ -110,6 +110,7 @@ func (h *Handler) ListCustomers(c *gin.Context) {
 	search := c.Query("search")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	limit = clampLimit(limit)
 
 	customers, total, err := h.svc.ListCustomers(c.Request.Context(), search, page, limit)
 	if err != nil {
@@ -207,6 +208,7 @@ func (h *Handler) ListAssets(c *gin.Context) {
 	categoryID := c.Query("category_id")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	limit = clampLimit(limit)
 
 	assets, total, err := h.svc.ListAssets(c.Request.Context(), categoryID, page, limit)
 	if err != nil {
@@ -353,6 +355,7 @@ func (h *Handler) ListPawnTransactions(c *gin.Context) {
 	search := c.Query("search")
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	limit = clampLimit(limit)
 
 	txs, total, err := h.svc.ListPawnTransactions(c.Request.Context(), status, search, page, limit)
 	if err != nil {
@@ -435,6 +438,7 @@ func (h *Handler) ReleaseAsset(c *gin.Context) {
 func (h *Handler) ListInventory(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	limit = clampLimit(limit)
 
 	items, total, err := h.svc.ListInventory(c.Request.Context(), page, limit)
 	if err != nil {
@@ -482,4 +486,103 @@ func (h *Handler) ListAuditLogs(c *gin.Context) {
 	}
 
 	utils.PaginatedSuccessResponse(c, http.StatusOK, "Audit logs retrieved", logs, query.Page, query.Limit, total)
+}
+
+func (h *Handler) MarkPrinted(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid pawn transaction ID", nil)
+		return
+	}
+	var req dto.MarkPrintedRequest
+	_ = c.ShouldBindJSON(&req)
+	userID := c.MustGet("user_id").(uuid.UUID)
+	if err := h.svc.MarkPrinted(c.Request.Context(), id, req, userID, c.ClientIP()); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "Nota ditandai sudah dicetak", nil)
+}
+
+func (h *Handler) UpdateCustomerRisk(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid customer ID format", nil)
+		return
+	}
+	var req dto.UpdateRiskStatusRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Status harus LANCAR, PERINGATAN, atau BLACKLIST", err.Error())
+		return
+	}
+	userID := c.MustGet("user_id").(uuid.UUID)
+	cust, err := h.svc.UpdateCustomerRisk(c.Request.Context(), id, req, userID, c.ClientIP())
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "Status nasabah diperbarui", cust)
+}
+
+func (h *Handler) GetAppSettings(c *gin.Context) {
+	ctx := c.Request.Context()
+	utils.SuccessResponse(c, http.StatusOK, "Pengaturan aplikasi", dto.AppSettingsResponse{LTVPercent: h.svc.GetLTVPercent(ctx), GraceDays: h.svc.GetGraceDays(ctx)})
+}
+
+func (h *Handler) UpdateLTV(c *gin.Context) {
+	var req dto.UpdateLTVRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "LTV harus di antara 1 - 100%", err.Error())
+		return
+	}
+	userID := c.MustGet("user_id").(uuid.UUID)
+	if err := h.svc.UpdateLTVPercent(c.Request.Context(), req.LTVPercent, userID, c.ClientIP()); err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "LTV diperbarui", dto.AppSettingsResponse{LTVPercent: req.LTVPercent, GraceDays: h.svc.GetGraceDays(c.Request.Context())})
+}
+
+func (h *Handler) UpdateGrace(c *gin.Context) {
+	var req dto.UpdateGraceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Masa tenggang harus 0 - 30 hari", err.Error())
+		return
+	}
+	if err := h.svc.UpdateGraceDays(c.Request.Context(), *req.GraceDays, c.MustGet("user_id").(uuid.UUID), c.ClientIP()); err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
+	ctx := c.Request.Context()
+	utils.SuccessResponse(c, http.StatusOK, "Masa tenggang diperbarui", dto.AppSettingsResponse{LTVPercent: h.svc.GetLTVPercent(ctx), GraceDays: *req.GraceDays})
+}
+
+func (h *Handler) AuctionAction(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "ID transaksi tidak valid", nil)
+		return
+	}
+	var req dto.AuctionActionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Aksi harus MARK atau UNMARK", err.Error())
+		return
+	}
+	pawn, err := h.svc.AuctionAction(c.Request.Context(), id, req, c.MustGet("user_id").(uuid.UUID), c.ClientIP())
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "Status lelang diperbarui", pawn)
+}
+
+// clampLimit menjaga jumlah data per permintaan tetap wajar (1 - 5000)
+func clampLimit(limit int) int {
+	if limit < 1 {
+		return 20
+	}
+	if limit > 5000 {
+		return 5000
+	}
+	return limit
 }

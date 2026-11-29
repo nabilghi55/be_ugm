@@ -5,7 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"strconv"
+	"strings"
 	"time"
 
 	"samplegadai-backend/internal/config"
@@ -135,7 +136,15 @@ func (s *Service) RefreshTokenRotation(ctx context.Context, refreshToken string)
 		return nil, errors.New("invalid or expired refresh token")
 	}
 
-	user, err := s.repo.GetUserByID(ctx, claims.UserID)
+	userID := claims.UserID
+	if userID == uuid.Nil {
+		// Refresh token menyimpan ID user di klaim "sub", bukan "user_id"
+		userID, err = uuid.Parse(claims.Subject)
+		if err != nil {
+			return nil, errors.New("invalid refresh token subject")
+		}
+	}
+	user, err := s.repo.GetUserByID(ctx, userID)
 	if err != nil || !user.IsActive {
 		return nil, errors.New("user not found or inactive")
 	}
@@ -173,10 +182,19 @@ func (s *Service) RefreshTokenRotation(ctx context.Context, refreshToken string)
 // STORAGE PRESIGNED URL
 func (s *Service) GeneratePresignedUpload(ctx context.Context, req dto.PresignedUploadRequest) (*dto.PresignedUploadResponse, error) {
 	ext := "jpg"
-	if req.ContentType == "image/png" {
+	switch req.ContentType {
+	case "image/png":
 		ext = "png"
-	} else if req.ContentType == "image/webp" {
+	case "image/webp":
 		ext = "webp"
+	case "video/mp4":
+		ext = "mp4"
+	case "video/quicktime":
+		ext = "mov"
+	case "video/webm":
+		ext = "webm"
+	case "video/3gpp":
+		ext = "3gp"
 	}
 
 	folder := req.Folder
@@ -198,7 +216,7 @@ func (s *Service) GeneratePresignedUpload(ctx context.Context, req dto.Presigned
 
 // CUSTOMER SERVICE
 func (s *Service) CreateCustomer(ctx context.Context, req dto.CreateCustomerRequest, actorID uuid.UUID, ip string) (*model.Customer, error) {
-	code := fmt.Sprintf("CUST-%s", time.Now().Format("060102150405"))
+	code := generateCode("CUST")
 
 	var birthDate *time.Time
 	if req.BirthDate != "" {
@@ -270,6 +288,7 @@ func (s *Service) AddCustomerDocument(ctx context.Context, customerID uuid.UUID,
 		DocumentType:       req.DocumentType,
 		ObjectKey:          req.ObjectKey,
 		VerificationStatus: "UNVERIFIED",
+		OCRData:            "{}", // kolom jsonb tidak menerima string kosong (foto form, foto barang, video)
 	}
 
 	// Simulated KTP OCR response if document type is KTP
@@ -316,7 +335,7 @@ func (s *Service) VerifyKTPOCR(ctx context.Context, documentID uuid.UUID, req dt
 
 // ASSET & INSPECTION SERVICE
 func (s *Service) CreateAsset(ctx context.Context, req dto.CreateAssetRequest, actorID uuid.UUID, ip string) (*model.Asset, error) {
-	assetCode := fmt.Sprintf("AST-%s", time.Now().Format("060102150405"))
+	assetCode := generateCode("AST")
 
 	asset := &model.Asset{
 		AssetCode:           assetCode,
@@ -443,10 +462,58 @@ func (s *Service) CreatePawnTransaction(ctx context.Context, req dto.CreatePawnT
 		}
 	}
 
+	// Nasabah BLACKLIST tidak boleh mengajukan gadai baru
+	var cust model.Customer
+	if errC := s.repo.DB().WithContext(ctx).Select("id", "full_name", "risk_status", "risk_note").First(&cust, "id = ?", req.CustomerID).Error; errC != nil {
+		return nil, errors.New("nasabah tidak ditemukan")
+	}
+	if cust.RiskStatus == "BLACKLIST" {
+		return nil, fmt.Errorf("nasabah %s berstatus BLACKLIST dan diblokir dari gadai baru (alasan: %s)", cust.FullName, cust.RiskNote)
+	}
+
 	var appraisal *model.Appraisal
 	var err error
 
-	if req.AppraisalID != uuid.Nil {
+	// Alur Gadai Baru: penilaian dibuat dari taksiran penaksir, plafon pakai LTV seragam
+	if req.AssetID != uuid.Nil {
+		if req.AppraiserPrice <= 0 {
+			return nil, errors.New("harga taksiran penaksir wajib diisi")
+		}
+		var asset model.Asset
+		if errA := s.repo.DB().WithContext(ctx).Select("id").First(&asset, "id = ?", req.AssetID).Error; errA != nil {
+			return nil, errors.New("data barang gadai tidak ditemukan")
+		}
+		ltv := s.GetLTVPercent(ctx)
+		maxLoan := int64(float64(req.AppraiserPrice) * ltv / 100.0)
+		if req.PrincipalAmount > maxLoan {
+			return nil, fmt.Errorf("pokok pinjaman Rp %d melebihi plafon Rp %d (taksiran x LTV %.0f%%)", req.PrincipalAmount, maxLoan, ltv)
+		}
+		marketRef := req.MarketReference
+		if marketRef <= 0 {
+			marketRef = req.AppraiserPrice
+		}
+		newApp := &model.Appraisal{
+			AssetID:                    asset.ID,
+			MarketPrice:                marketRef,
+			MarketPriceMin:             marketRef,
+			MarketPriceMax:             marketRef,
+			ConditionAdjustmentPercent: req.ConditionAdjustmentPercent,
+			AdjustedMarketPrice:        req.AppraiserPrice,
+			AppraiserPrice:             req.AppraiserPrice,
+			AppraiserNotes:             req.AppraiserNotes,
+			LoanToValue:                ltv,
+			MaximumLoan:                maxLoan,
+			RecommendedLoan:            maxLoan,
+			AppraiserID:                &requestedBy,
+			AppraisedAt:                time.Now(),
+		}
+		if errC := s.repo.CreateAppraisal(ctx, newApp); errC != nil {
+			return nil, errors.New("gagal menyimpan taksiran penaksir")
+		}
+		appraisal = newApp
+	}
+
+	if appraisal == nil && req.AppraisalID != uuid.Nil {
 		appraisal, err = s.repo.GetAppraisalByID(ctx, req.AppraisalID)
 		if err != nil || appraisal == nil {
 			// Try looking up if req.AppraisalID is actually an AssetID
@@ -479,59 +546,17 @@ func (s *Service) CreatePawnTransaction(ctx context.Context, req dto.CreatePawnT
 		}
 	}
 
+	// Transaksi wajib terhubung ke barang yang benar. Dulu di sini ada fallback yang memakai
+	// penilaian TERAKHIR milik barang lain (bisa barang nasabah lain) — itu dihapus.
 	if appraisal == nil {
-		appraisal, err = s.repo.GetLatestAppraisal(ctx)
-	}
-
-	if appraisal == nil {
-		var asset model.Asset
-		if errAsset := s.repo.DB().WithContext(ctx).First(&asset).Error; errAsset != nil {
-			var cat model.AssetCategory
-			_ = s.repo.DB().WithContext(ctx).First(&cat).Error
-			catID := cat.ID
-			if catID == uuid.Nil {
-				catID = uuid.New()
-				_ = s.repo.DB().WithContext(ctx).Create(&model.AssetCategory{ID: catID, Name: "Emas", LTVPercent: 85.00, IsActive: true}).Error
-			}
-			asset = model.Asset{
-				ID:                  uuid.New(),
-				CategoryID:          catID,
-				AssetCode:           fmt.Sprintf("AST-GEN-%d", time.Now().Unix()),
-				Brand:               "Pegadaian",
-				Model:               "Barang Agunan Umum",
-				SerialNumber:        "GEN-12345",
-				PhysicalCondition:   "BAIK",
-				FunctionalCondition: "NORMAL",
-			}
-			_ = s.repo.DB().WithContext(ctx).Create(&asset).Error
-		}
-
-		newApp := &model.Appraisal{
-			ID:                  uuid.New(),
-			AssetID:             asset.ID,
-			MarketPrice:         req.PrincipalAmount * 10 / 7,
-			MarketPriceMin:      req.PrincipalAmount,
-			MarketPriceMax:      req.PrincipalAmount * 2,
-			MarketConfidence:    90,
-			AdjustedMarketPrice: req.PrincipalAmount * 10 / 7,
-			AppraiserPrice:      req.PrincipalAmount * 10 / 7,
-			LoanToValue:         70.00,
-			MaximumLoan:         req.PrincipalAmount * 2,
-			RecommendedLoan:     req.PrincipalAmount,
-			AppraisedAt:         time.Now(),
-		}
-		if errCreate := s.repo.CreateAppraisal(ctx, newApp); errCreate == nil {
-			appraisal = newApp
-		} else {
-			return nil, errors.New("gagal membuat data penilaian transaksi")
-		}
+		return nil, errors.New("data barang gadai wajib diisi: barang / penilaian tidak ditemukan")
 	}
 
 	if req.PrincipalAmount > appraisal.MaximumLoan && appraisal.MaximumLoan > 0 {
 		return nil, fmt.Errorf("principal amount Rp %d exceeds maximum allowed loan Rp %d", req.PrincipalAmount, appraisal.MaximumLoan)
 	}
 
-	pawnNumber := fmt.Sprintf("PWN-%s", time.Now().Format("060102150405"))
+	pawnNumber := generateCode("PWN")
 	loanDate := time.Now()
 	tenor := req.TenorDays
 	if tenor <= 0 {
@@ -547,11 +572,9 @@ func (s *Service) CreatePawnTransaction(ctx context.Context, req dto.CreatePawnT
 		}
 	}
 
-	interestRate := req.InterestRate
-	interestAmount := req.InterestAmount
-	if interestAmount <= 0 && interestRate > 0 {
-		interestAmount = int64(float64(req.PrincipalAmount) * (interestRate / 100.0))
-	}
+	// Skema klien: tidak ada bunga terpisah; biaya tiap periode = biaya admin 10% x pokok
+	interestRate := 0.0
+	var interestAmount int64
 
 	tx := &model.PawnTransaction{
 		PawnNumber:        pawnNumber,
@@ -630,7 +653,7 @@ func (s *Service) DisburseLoan(ctx context.Context, pawnID uuid.UUID, req dto.Di
 	err = s.repo.DB().Transaction(func(tx *gorm.DB) error {
 		refNum := req.ReferenceNumber
 		if refNum == "" {
-			refNum = fmt.Sprintf("DISB-%s", time.Now().Format("060102150405"))
+			refNum = generateCode("DISB")
 		}
 
 		disbursement := &model.Disbursement{
@@ -693,59 +716,57 @@ func (s *Service) DisburseLoan(ctx context.Context, pawnID uuid.UUID, req dto.Di
 }
 
 // PAYMENT & INTEREST ENGINE & EXTENSION & PAYOFF
+// CalculatePayment menghitung tagihan sesuai skema klien:
+//   - Periode awal 10 hari: biaya admin 10% x pokok (sudah dipotong saat pencairan)
+//   - Tiap perpanjangan 10 hari: biaya admin 10% x pokok, maksimal MaxExtensions kali
+//   - Pelunasan: sisa pokok + 10% untuk setiap periode 10 hari yang sudah lewat jatuh tempo
 func (s *Service) CalculatePayment(ctx context.Context, pawnID uuid.UUID) (*dto.PaymentCalculationResponse, error) {
 	pawn, err := s.repo.GetPawnTransactionByID(ctx, pawnID)
 	if err != nil {
 		return nil, errors.New("pawn transaction not found")
 	}
 
-	// Calculate accumulated interest (10% per 10 days, or manual interest_amount if specified)
-	accruedInterest := int64(float64(pawn.PrincipalAmount) * (pawn.InterestRate / 100.0))
-	if pawn.InterestAmount > 0 {
-		accruedInterest = pawn.InterestAmount
-	}
-
-	// Deduct paid components
-	var totalInterestPaid, totalPrincipalPaid int64
+	var totalPrincipalPaid int64
 	for _, p := range pawn.Payments {
-		totalInterestPaid += p.InterestPaid
 		totalPrincipalPaid += p.PrincipalPaid
 	}
-
 	remainingPrincipal := pawn.PrincipalAmount - totalPrincipalPaid
-	remainingInterest := accruedInterest - totalInterestPaid
-	if remainingInterest < 0 {
-		remainingInterest = 0
-	}
 
-	// Biaya admin 10% dari pokok pencairan
-	adminFee := pawn.AdministrationFee
-	if adminFee <= 0 {
-		adminFee = int64(float64(pawn.PrincipalAmount) * 0.10)
-	}
-
-	// Calculate penalty if overdue
+	periodFee := periodFeeOf(pawn)
 	now := time.Now()
-	daysOverdue := 0
-	var penaltyFee int64
-	if now.After(pawn.DueDate) {
-		daysOverdue = int(math.Floor(now.Sub(pawn.DueDate).Hours() / 24.0))
-		if daysOverdue > pawn.GracePeriod {
-			overdueDaysCount := daysOverdue - pawn.GracePeriod
-			penaltyFee = int64(float64(remainingPrincipal) * (pawn.PenaltyRate / 100.0) * float64(overdueDaysCount))
-		}
+	grace := s.GetGraceDays(ctx)
+	daysOverdue := daysPastDue(pawn.DueDate, now)
+	periodsBehind := 0
+	if daysOverdue > grace {
+		periodsBehind = (daysOverdue + PeriodDays - 1) / PeriodDays // lewat masa tenggang -> masuk periode berikutnya
 	}
-
-	totalPayoff := remainingPrincipal + remainingInterest + adminFee + pawn.StorageFee + penaltyFee
+	used := len(pawn.Extensions)
+	left := MaxExtensions - used
+	if left < 0 {
+		left = 0
+	}
+	// Batas terakhir = akhir periode perpanjangan ke-3 (+ masa tenggang)
+	finalDeadline := pawn.DueDate.AddDate(0, 0, left*PeriodDays)
+	auctionEligible := daysPastDue(finalDeadline, now) > grace
 
 	return &dto.PaymentCalculationResponse{
 		OutstandingPrincipal: remainingPrincipal,
-		AccruedInterest:      remainingInterest,
-		AdminFee:             adminFee,
-		StorageFee:           pawn.StorageFee,
-		PenaltyFee:           penaltyFee,
+		AccruedInterest:      0,
+		AdminFee:             periodFee,
+		StorageFee:           0,
+		PenaltyFee:           0,
 		DaysOverdue:          daysOverdue,
-		TotalPayoff:          totalPayoff,
+		TotalPayoff:          remainingPrincipal + int64(periodsBehind)*periodFee,
+		PeriodFee:            periodFee,
+		PeriodsBehind:        periodsBehind,
+		ExtensionsUsed:       used,
+		ExtensionsLeft:       left,
+		MaxExtensions:        MaxExtensions,
+		NextPeriodStart:      pawn.DueDate.Format("2006-01-02"),
+		NextPeriodEnd:        pawn.DueDate.AddDate(0, 0, PeriodDays).Format("2006-01-02"),
+		GraceDays:            grace,
+		FinalDeadline:        finalDeadline.Format("2006-01-02"),
+		AuctionEligible:      auctionEligible,
 	}, nil
 }
 
@@ -755,31 +776,54 @@ func (s *Service) ProcessPayment(ctx context.Context, pawnID uuid.UUID, req dto.
 		return nil, errors.New("pawn transaction not found")
 	}
 
+	// Hanya transaksi yang sedang berjalan yang boleh menerima pembayaran.
+	// (Sebelumnya transaksi LUNAS / barang sudah diambil bisa "diperpanjang" dan aktif lagi.)
+	switch pawn.Status {
+	case "ACTIVE", "DUE_SOON", "OVERDUE", "EXTENDED", "DEFAULTED":
+	case "AUCTION_READY":
+		if req.PaymentType != "FULL_PAYOFF" {
+			return nil, errors.New("transaksi Siap Lelang hanya bisa ditebus dengan pelunasan")
+		}
+	default:
+		return nil, fmt.Errorf("transaksi berstatus %s tidak bisa menerima pembayaran", pawn.Status)
+	}
+
 	calc, err := s.CalculatePayment(ctx, pawnID)
 	if err != nil {
 		return nil, err
+	}
+	if req.PaymentType == "PARTIAL_PAYMENT" && (req.Amount <= 0 || req.Amount > calc.OutstandingPrincipal) {
+		return nil, fmt.Errorf("cicilan pokok harus antara Rp 1 dan Rp %d", calc.OutstandingPrincipal)
 	}
 
 	var payment *model.Payment
 
 	err = s.repo.DB().Transaction(func(tx *gorm.DB) error {
-		payNum := fmt.Sprintf("PAY-%s", time.Now().Format("060102150405"))
+		payNum := generateCode("PAY")
 
 		var principalPaid, interestPaid, adminPaid, penaltyPaid int64
 
 		switch req.PaymentType {
-		case "INTEREST_PAYMENT", "EXTENSION_PAYMENT":
-			interestPaid = calc.AccruedInterest
-			adminPaid = calc.AdminFee
-			penaltyPaid = calc.PenaltyFee
+		case "EXTENSION_PAYMENT":
+			if calc.ExtensionsLeft <= 0 {
+				return fmt.Errorf("batas %dx perpanjangan sudah tercapai, transaksi harus dilunasi", MaxExtensions)
+			}
+			adminPaid = calc.PeriodFee // biaya admin 10% untuk 10 hari berikutnya
 		case "FULL_PAYOFF":
 			principalPaid = calc.OutstandingPrincipal
-			interestPaid = calc.AccruedInterest
-			adminPaid = calc.AdminFee
-			penaltyPaid = calc.PenaltyFee
+			adminPaid = int64(calc.PeriodsBehind) * calc.PeriodFee // periode yang sudah lewat jatuh tempo
 		case "PARTIAL_PAYMENT":
 			principalPaid = req.Amount
+		default:
+			return fmt.Errorf("jenis pembayaran %s tidak dikenal", req.PaymentType)
 		}
+
+		// Total selalu = jumlah rinciannya, supaya bukti bayar & laporan konsisten
+		storagePaid := calc.StorageFee
+		if req.PaymentType == "PARTIAL_PAYMENT" {
+			storagePaid = 0
+		}
+		totalAmount := principalPaid + interestPaid + adminPaid + storagePaid + penaltyPaid
 
 		payment = &model.Payment{
 			PawnTransactionID: pawn.ID,
@@ -788,9 +832,9 @@ func (s *Service) ProcessPayment(ctx context.Context, pawnID uuid.UUID, req dto.
 			PrincipalPaid:     principalPaid,
 			InterestPaid:      interestPaid,
 			AdminPaid:         adminPaid,
-			StoragePaid:       calc.StorageFee,
+			StoragePaid:       storagePaid,
 			PenaltyPaid:       penaltyPaid,
-			TotalAmount:       req.Amount,
+			TotalAmount:       totalAmount,
 			PaymentMethod:     req.PaymentMethod,
 			ReferenceNumber:   req.ReferenceNumber,
 			ProcessedBy:       &cashierID,
@@ -802,35 +846,23 @@ func (s *Service) ProcessPayment(ctx context.Context, pawnID uuid.UUID, req dto.
 		}
 
 		if req.PaymentType == "EXTENSION_PAYMENT" {
-			oldDueDate := pawn.DueDate
-			newDueDate := oldDueDate.AddDate(0, 0, 10) // Perpanjangan 10 hari
-
-			var existingExtCount int64
-			tx.Model(&model.PawnExtension{}).Where("pawn_transaction_id = ?", pawn.ID).Count(&existingExtCount)
-
-			ext := &model.PawnExtension{
-				PawnTransactionID: pawn.ID,
-				PaymentID:         payment.ID,
-				OldDueDate:        oldDueDate,
-				NewDueDate:        newDueDate,
-				DaysExtended:      10,
-				AdminFeePaid:      adminPaid,
-				InterestPaid:      interestPaid,
-				ExtensionNumber:   int(existingExtCount) + 1,
-				CreatedAt:         time.Now(),
-			}
-			if err := tx.Create(ext).Error; err != nil {
+			// Periode perpanjangan menyambung dari jatuh tempo sebelumnya (hari 11-20, 21-30, 31-40)
+			newDue, err := recordPeriods(tx, pawn, payment.ID, 1, adminPaid)
+			if err != nil {
 				return err
 			}
-
-			pawn.DueDate = newDueDate
-			pawn.Status = "ACTIVE" // Tetap aktif setelah perpanjangan sukses dibayar
-			if err := tx.Save(pawn).Error; err != nil {
+			if err := tx.Model(&model.PawnTransaction{}).Where("id = ?", pawn.ID).
+				Updates(map[string]interface{}{"due_date": newDue, "status": "ACTIVE"}).Error; err != nil {
 				return err
 			}
 		} else if req.PaymentType == "FULL_PAYOFF" {
-			pawn.Status = "PAID"
-			if err := tx.Save(pawn).Error; err != nil {
+			// Lunas setelah lewat jatuh tempo: periode yang terlewati tetap dicatat per periode
+			if calc.PeriodsBehind > 0 {
+				if _, err := recordPeriods(tx, pawn, payment.ID, calc.PeriodsBehind, calc.PeriodFee); err != nil {
+					return err
+				}
+			}
+			if err := tx.Model(&model.PawnTransaction{}).Where("id = ?", pawn.ID).Update("status", "PAID").Error; err != nil {
 				return err
 			}
 		}
@@ -856,6 +888,14 @@ func (s *Service) ReleaseAsset(ctx context.Context, pawnID uuid.UUID, req dto.As
 	if pawn.Status != "PAID" && pawn.Status != "READY_FOR_RELEASE" {
 		return nil, fmt.Errorf("asset cannot be released because pawn status is %s", pawn.Status)
 	}
+
+	// Verifikasi nota: kode SBG yang di-scan harus milik transaksi ini
+	code := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(req.SBGCode), " ", ""))
+	expected := "SBG-UGM-" + strings.TrimPrefix(pawn.PawnNumber, "PWN-")
+	if code != expected && code != pawn.PawnNumber && code != "QR-"+pawn.PawnNumber {
+		return nil, errors.New("nomor nota SBG tidak cocok dengan transaksi ini")
+	}
+	req.Notes = strings.TrimSpace("Nota SBG terverifikasi: " + expected + " | " + req.Notes)
 
 	rel := &model.AssetRelease{
 		PawnTransactionID: pawn.ID,
@@ -903,21 +943,41 @@ func (s *Service) GetInventoryByQR(ctx context.Context, qr string) (*model.Inven
 func (s *Service) GetDashboardSummary(ctx context.Context) (*dto.DashboardSummaryResponse, error) {
 	var summary dto.DashboardSummaryResponse
 
-	s.repo.DB().WithContext(ctx).Model(&model.PawnTransaction{}).Where("status IN ('ACTIVE', 'DUE_SOON', 'OVERDUE', 'EXTENDED')").Count(&summary.ActiveLoansCount)
-	s.repo.DB().WithContext(ctx).Model(&model.PawnTransaction{}).Where("status IN ('ACTIVE', 'DUE_SOON', 'OVERDUE', 'EXTENDED')").Select("COALESCE(SUM(principal_amount), 0)").Scan(&summary.TotalLoanOutstanding)
-	s.repo.DB().WithContext(ctx).Model(&model.PawnTransaction{}).Where("status = 'OVERDUE'").Count(&summary.OverdueCount)
-	s.repo.DB().WithContext(ctx).Model(&model.PawnTransaction{}).Where("status = 'PAID'").Count(&summary.CompletedLoansCount)
+	s.repo.DB().WithContext(ctx).Model(&model.PawnTransaction{}).Where("status IN ('ACTIVE', 'DUE_SOON', 'OVERDUE', 'EXTENDED', 'AUCTION_READY')").Count(&summary.ActiveLoansCount)
+	s.repo.DB().WithContext(ctx).Model(&model.PawnTransaction{}).Where("status IN ('ACTIVE', 'DUE_SOON', 'OVERDUE', 'EXTENDED', 'AUCTION_READY')").Select("COALESCE(SUM(principal_amount), 0)").Scan(&summary.TotalLoanOutstanding)
+	db := s.repo.DB().WithContext(ctx)
+	active := "('ACTIVE', 'DUE_SOON', 'OVERDUE', 'EXTENDED', 'AUCTION_READY')"
 
-	s.repo.DB().WithContext(ctx).Model(&model.Customer{}).Count(&summary.TotalCustomers)
-	s.repo.DB().WithContext(ctx).Model(&model.Inventory{}).Where("status = 'STORED'").Count(&summary.StoredAssetsCount)
+	// Telat = transaksi berjalan yang sudah lewat jatuh tempo (+ masa tenggang)
+	db.Raw("SELECT count(*) FROM pawn_transactions WHERE status IN "+active+" AND due_date < CURRENT_DATE - ?::int", s.GetGraceDays(ctx)).Scan(&summary.OverdueCount)
+	db.Model(&model.PawnTransaction{}).Where("status IN ('PAID', 'RELEASED')").Count(&summary.CompletedLoansCount)
 
-	s.repo.DB().WithContext(ctx).Model(&model.Payment{}).Select("COALESCE(SUM(interest_paid), 0)").Scan(&summary.InterestIncomeTotal)
+	db.Model(&model.Customer{}).Count(&summary.TotalCustomers)
+	db.Model(&model.Inventory{}).Where("status = 'STORED'").Count(&summary.StoredAssetsCount)
 
-	today := time.Now().Format("2006-01-02")
-	s.repo.DB().WithContext(ctx).Model(&model.Disbursement{}).Where("DATE(processed_at) = ?", today).Select("COALESCE(SUM(amount), 0)").Scan(&summary.TodayDisbursement)
-	s.repo.DB().WithContext(ctx).Model(&model.Payment{}).Where("DATE(created_at) = ?", today).Select("COALESCE(SUM(total_amount), 0)").Scan(&summary.TodayPayment)
+	// Pendapatan = biaya admin saat pencairan + biaya dari pembayaran (perpanjangan, periode telat)
+	incomeSince := func(from string) (awal, ext int64) {
+		db.Raw(`SELECT COALESCE(sum(p.administration_fee),0) FROM disbursements d JOIN pawn_transactions p ON p.id = d.pawn_transaction_id
+			WHERE d.processed_at >= ?::date`, from).Scan(&awal)
+		db.Raw(`SELECT COALESCE(sum(interest_paid + admin_paid + storage_paid + penalty_paid),0) FROM payments WHERE created_at >= ?::date`, from).Scan(&ext)
+		return
+	}
+	a, e := incomeSince("1900-01-01")
+	summary.IncomeTotal = a + e
+	now := time.Now()
+	summary.IncomeAdminAwal, summary.IncomeExtensions = incomeSince(time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Format("2006-01-02"))
+	summary.IncomeMonth = summary.IncomeAdminAwal + summary.IncomeExtensions
+	summary.InterestIncomeTotal = summary.IncomeTotal // kompatibilitas tampilan lama
 
-	summary.TotalAssetMarketValue = int64(float64(summary.TotalLoanOutstanding) * 1.45)
+	today := now.Format("2006-01-02")
+	db.Model(&model.Disbursement{}).Where("DATE(processed_at) = ?", today).Select("COALESCE(SUM(amount), 0)").Scan(&summary.TodayDisbursement)
+	db.Raw(`SELECT COALESCE(sum(d.amount - p.administration_fee),0) FROM disbursements d JOIN pawn_transactions p ON p.id = d.pawn_transaction_id
+		WHERE DATE(d.processed_at) = ?`, today).Scan(&summary.TodayNetCashOut)
+	db.Model(&model.Payment{}).Where("DATE(created_at) = ?", today).Select("COALESCE(SUM(total_amount), 0)").Scan(&summary.TodayPayment)
+
+	// Nilai agunan = harga taksiran penaksir untuk gadai yang masih berjalan
+	db.Raw(`SELECT COALESCE(sum(ap.appraiser_price),0) FROM pawn_transactions p JOIN appraisals ap ON ap.id = p.appraisal_id
+		WHERE p.status IN `+active).Scan(&summary.TotalAssetMarketValue)
 
 	return &summary, nil
 }
@@ -925,4 +985,151 @@ func (s *Service) GetDashboardSummary(ctx context.Context) (*dto.DashboardSummar
 // AUDIT LOG SERVICE
 func (s *Service) ListAuditLogs(ctx context.Context, query dto.AuditLogQuery) ([]model.AuditLog, int64, error) {
 	return s.repo.ListAuditLogs(ctx, query)
+}
+
+// MarkPrinted mencatat waktu cetak pertama nota SBG / bukti bayar (cetak ulang tidak menimpa).
+func (s *Service) MarkPrinted(ctx context.Context, pawnID uuid.UUID, req dto.MarkPrintedRequest, actorID uuid.UUID, ip string) error {
+	now := time.Now()
+	db := s.repo.DB().WithContext(ctx)
+	if req.PaymentID != nil {
+		res := db.Model(&model.Payment{}).
+			Where("id = ? AND pawn_transaction_id = ?", *req.PaymentID, pawnID).
+			Update("receipt_printed_at", gorm.Expr("COALESCE(receipt_printed_at, ?)", now))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errors.New("pembayaran tidak ditemukan untuk transaksi ini")
+		}
+		s.LogAudit(ctx, &actorID, "PRINT", "PAYMENT_RECEIPT", req.PaymentID.String(), nil, nil, ip)
+		return nil
+	}
+	res := db.Model(&model.PawnTransaction{}).Where("id = ?", pawnID).
+		Update("nota_printed_at", gorm.Expr("COALESCE(nota_printed_at, ?)", now))
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("transaksi tidak ditemukan")
+	}
+	s.LogAudit(ctx, &actorID, "PRINT", "PAWN_NOTA", pawnID.String(), nil, nil, ip)
+	return nil
+}
+
+// UpdateCustomerRisk mengubah status risiko nasabah dan mencatatnya di audit log.
+func (s *Service) UpdateCustomerRisk(ctx context.Context, customerID uuid.UUID, req dto.UpdateRiskStatusRequest, actorID uuid.UUID, ip string) (*model.Customer, error) {
+	var cust model.Customer
+	if err := s.repo.DB().WithContext(ctx).First(&cust, "id = ?", customerID).Error; err != nil {
+		return nil, errors.New("nasabah tidak ditemukan")
+	}
+	note := strings.TrimSpace(req.Note)
+	if req.Status != "LANCAR" && note == "" {
+		return nil, errors.New("alasan wajib diisi untuk status PERINGATAN / BLACKLIST")
+	}
+	old := map[string]interface{}{"risk_status": cust.RiskStatus, "risk_note": cust.RiskNote}
+	now := time.Now()
+	if err := s.repo.DB().WithContext(ctx).Model(&cust).Updates(map[string]interface{}{
+		"risk_status":     req.Status,
+		"risk_note":       note,
+		"risk_updated_at": now,
+		"risk_updated_by": actorID,
+	}).Error; err != nil {
+		return nil, err
+	}
+	s.LogAudit(ctx, &actorID, "UPDATE_RISK_STATUS", "CUSTOMER", cust.ID.String(), old,
+		map[string]interface{}{"risk_status": req.Status, "risk_note": note}, ip)
+	return &cust, nil
+}
+
+// GetLTVPercent mengembalikan LTV seragam dari pengaturan (default 70%).
+func (s *Service) GetLTVPercent(ctx context.Context) float64 {
+	var st model.AppSetting
+	if err := s.repo.DB().WithContext(ctx).First(&st, "key = ?", "ltv_percent").Error; err == nil {
+		if v, errP := strconv.ParseFloat(st.Value, 64); errP == nil && v > 0 && v <= 100 {
+			return v
+		}
+	}
+	return 70
+}
+
+func (s *Service) UpdateLTVPercent(ctx context.Context, ltv float64, actorID uuid.UUID, ip string) error {
+	old := s.GetLTVPercent(ctx)
+	st := model.AppSetting{Key: "ltv_percent", Value: strconv.FormatFloat(ltv, 'f', -1, 64), UpdatedBy: &actorID, UpdatedAt: time.Now()}
+	if err := s.repo.DB().WithContext(ctx).Save(&st).Error; err != nil {
+		return err
+	}
+	s.LogAudit(ctx, &actorID, "UPDATE_SETTING", "APP_SETTING", "ltv_percent",
+		map[string]interface{}{"ltv_percent": old}, map[string]interface{}{"ltv_percent": ltv}, ip)
+	return nil
+}
+
+// GetGraceDays: masa tenggang (hari) setelah jatuh tempo sebelum dihitung masuk periode berikutnya. Default 0.
+func (s *Service) GetGraceDays(ctx context.Context) int {
+	var st model.AppSetting
+	if err := s.repo.DB().WithContext(ctx).First(&st, "key = ?", "grace_days").Error; err == nil {
+		if v, errP := strconv.Atoi(st.Value); errP == nil && v >= 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func (s *Service) UpdateGraceDays(ctx context.Context, days int, actorID uuid.UUID, ip string) error {
+	old := s.GetGraceDays(ctx)
+	st := model.AppSetting{Key: "grace_days", Value: strconv.Itoa(days), UpdatedBy: &actorID, UpdatedAt: time.Now()}
+	if err := s.repo.DB().WithContext(ctx).Save(&st).Error; err != nil {
+		return err
+	}
+	s.LogAudit(ctx, &actorID, "UPDATE_SETTING", "APP_SETTING", "grace_days",
+		map[string]interface{}{"grace_days": old}, map[string]interface{}{"grace_days": days}, ip)
+	return nil
+}
+
+// AuctionAction menandai / membatalkan status Siap Lelang.
+// Hanya boleh ditandai jika sudah lewat batas terakhir (akhir perpanjangan ke-3 + masa tenggang).
+func (s *Service) AuctionAction(ctx context.Context, pawnID uuid.UUID, req dto.AuctionActionRequest, actorID uuid.UUID, ip string) (*model.PawnTransaction, error) {
+	pawn, err := s.repo.GetPawnTransactionByID(ctx, pawnID)
+	if err != nil {
+		return nil, errors.New("transaksi tidak ditemukan")
+	}
+	note := strings.TrimSpace(req.Note)
+	db := s.repo.DB().WithContext(ctx)
+	oldStatus := pawn.Status
+
+	if req.Action == "MARK" {
+		switch pawn.Status {
+		case "ACTIVE", "DUE_SOON", "OVERDUE", "EXTENDED", "DEFAULTED":
+		default:
+			return nil, fmt.Errorf("transaksi berstatus %s tidak bisa ditandai lelang", pawn.Status)
+		}
+		calc, err := s.CalculatePayment(ctx, pawnID)
+		if err != nil {
+			return nil, err
+		}
+		if !calc.AuctionEligible {
+			return nil, fmt.Errorf("belum bisa ditandai lelang: batas terakhir %s (akhir perpanjangan ke-%d) belum terlewati", calc.FinalDeadline, MaxExtensions)
+		}
+		if note == "" {
+			return nil, errors.New("alasan / catatan wajib diisi")
+		}
+		now := time.Now()
+		if err := db.Model(&model.PawnTransaction{}).Where("id = ?", pawn.ID).Updates(map[string]interface{}{
+			"status": "AUCTION_READY", "auction_marked_at": now, "auction_note": note,
+		}).Error; err != nil {
+			return nil, err
+		}
+	} else {
+		if pawn.Status != "AUCTION_READY" {
+			return nil, errors.New("transaksi ini tidak sedang ditandai lelang")
+		}
+		if err := db.Model(&model.PawnTransaction{}).Where("id = ?", pawn.ID).Updates(map[string]interface{}{
+			"status": "OVERDUE", "auction_marked_at": nil, "auction_note": "",
+		}).Error; err != nil {
+			return nil, err
+		}
+	}
+	action := map[string]string{"MARK": "AUCTION_MARK", "UNMARK": "AUCTION_UNMARK"}[req.Action]
+	s.LogAudit(ctx, &actorID, action, "PAWN_TRANSACTION", pawn.ID.String(),
+		map[string]interface{}{"status": oldStatus}, map[string]interface{}{"action": req.Action, "note": note}, ip)
+	return s.repo.GetPawnTransactionByID(ctx, pawnID)
 }

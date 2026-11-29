@@ -46,9 +46,10 @@ func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
 			cust := protected.Group("/customers")
 			{
 				cust.GET("", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.ListCustomers)
-				cust.POST("", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "MANAGER"), h.CreateCustomer)
+				cust.POST("", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "MANAGER"), h.CreateCustomer)
 				cust.GET("/:id", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.GetCustomer)
-				cust.POST("/:id/documents", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "MANAGER"), h.AddCustomerDocument)
+				cust.PUT("/:id/risk-status", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "MANAGER"), h.UpdateCustomerRisk)
+				cust.POST("/:id/documents", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "MANAGER"), h.AddCustomerDocument)
 				cust.POST("/documents/:doc_id/verify-ocr", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "MANAGER"), h.VerifyKTPOCR)
 			}
 
@@ -75,6 +76,8 @@ func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
 				pawns.POST("/:id/disburse", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.DisburseLoan)
 				pawns.GET("/:id/payment-calc", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.CalculatePayment)
 				pawns.POST("/:id/payments", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.ProcessPayment)
+				pawns.POST("/:id/auction", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "MANAGER"), h.AuctionAction)
+				pawns.POST("/:id/mark-printed", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.MarkPrinted)
 				pawns.POST("/:id/release", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.ReleaseAsset)
 			}
 
@@ -87,6 +90,25 @@ func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
 
 			// Dashboard & Analytics
 			protected.GET("/dashboard/summary", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.GetDashboardSummary)
+
+			// Akun sendiri
+			protected.POST("/auth/change-password", h.ChangePassword)
+
+			// Kelola pengguna (lihat: Super Admin & Manager, ubah: Super Admin)
+			protected.GET("/users", middleware.RBACMiddleware("SUPER_ADMIN", "MANAGER"), h.ListUsers)
+			protected.POST("/users", middleware.RBACMiddleware("SUPER_ADMIN"), h.CreateUser)
+			protected.PUT("/users/:id", middleware.RBACMiddleware("SUPER_ADMIN"), h.UpdateUser)
+			protected.POST("/users/:id/reset-password", middleware.RBACMiddleware("SUPER_ADMIN"), h.ResetUserPassword)
+
+			// Cabang, pembayaran & laporan (data asli)
+			protected.GET("/branches", h.ListBranches)
+			protected.GET("/payments", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "CASHIER", "MANAGER"), h.ListPayments)
+			protected.GET("/reports/summary", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "MANAGER"), h.ReportSummary)
+
+			// Pengaturan aplikasi (LTV seragam)
+			protected.GET("/settings", h.GetAppSettings)
+			protected.PUT("/settings/ltv", middleware.RBACMiddleware("SUPER_ADMIN", "MANAGER"), h.UpdateLTV)
+			protected.PUT("/settings/grace", middleware.RBACMiddleware("SUPER_ADMIN", "MANAGER"), h.UpdateGrace)
 
 			// Audit Logs
 			protected.GET("/audit-logs", middleware.RBACMiddleware("SUPER_ADMIN", "MANAGER"), h.ListAuditLogs)

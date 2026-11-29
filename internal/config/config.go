@@ -21,6 +21,7 @@ type Config struct {
 	JWTAccessExpiryMin  int
 	JWTRefreshExpiryDay int
 	MinioEndpoint       string
+	MinioPublicEndpoint string // alamat MinIO yang bisa diakses browser (default = MinioEndpoint)
 	MinioAccessKey      string
 	MinioSecretKey      string
 	MinioBucketName     string
@@ -46,10 +47,11 @@ func LoadConfig() *Config {
 		JWTAccessExpiryMin:  15,
 		JWTRefreshExpiryDay: 7,
 		MinioEndpoint:       getEnv("MINIO_ENDPOINT", "localhost:9000"),
+		MinioPublicEndpoint: getEnv("MINIO_PUBLIC_ENDPOINT", getEnv("MINIO_ENDPOINT", "localhost:9000")),
 		MinioAccessKey:      getEnv("MINIO_ACCESS_KEY", "minioadmin"),
 		MinioSecretKey:      getEnv("MINIO_SECRET_KEY", "minioadmin"),
 		MinioBucketName:     getEnv("MINIO_BUCKET_NAME", "samplegadai-bucket"),
-		MinioUseSSL:         false,
+		MinioUseSSL:         getEnv("MINIO_USE_SSL", "false") == "true",
 	}
 }
 
