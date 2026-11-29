@@ -64,7 +64,7 @@ func (h *Handler) GetPresignedUpload(c *gin.Context) {
 
 	res, err := h.svc.GeneratePresignedUpload(c.Request.Context(), req)
 	if err != nil {
-		utils.ErrorResponse(c, http.StatusInternalServerError, "Failed to generate presigned upload URL", err.Error())
+		utils.ErrorResponse(c, http.StatusBadRequest, "Failed to generate presigned upload URL", err.Error())
 		return
 	}
 
@@ -366,7 +366,6 @@ func (h *Handler) ListPawnTransactions(c *gin.Context) {
 	utils.PaginatedSuccessResponse(c, http.StatusOK, "Pawn transactions retrieved", txs, page, limit, total)
 }
 
-
 // PAYMENT HANDLERS
 func (h *Handler) CalculatePayment(c *gin.Context) {
 	idStr := c.Param("id")
@@ -585,4 +584,133 @@ func clampLimit(limit int) int {
 		return 5000
 	}
 	return limit
+}
+
+// PAYMENT PROOF HANDLERS
+func (h *Handler) UploadPaymentProof(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("payment_id"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid payment ID format", nil)
+		return
+	}
+	file, err := c.FormFile("file")
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "File bukti wajib diisi", err.Error())
+		return
+	}
+
+	userID := c.MustGet("user_id").(uuid.UUID)
+	payment, err := h.svc.SavePaymentProof(c.Request.Context(), id, file, userID, c.ClientIP())
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "Bukti pembayaran tersimpan", payment)
+}
+
+func (h *Handler) GetPaymentProof(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("payment_id"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid payment ID format", nil)
+		return
+	}
+	path, err := h.svc.PaymentProofPath(c.Request.Context(), id)
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusNotFound, err.Error(), nil)
+		return
+	}
+	c.Header("Cache-Control", "private, max-age=3600")
+	c.File(path)
+}
+
+// PRICE LIST (Cek Harga) HANDLERS
+func (h *Handler) ListPriceItems(c *gin.Context) {
+	items, err := h.svc.ListPriceItems(c.Request.Context())
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusInternalServerError, "Failed to fetch price list", err.Error())
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "Price list retrieved", items)
+}
+
+func (h *Handler) CreatePriceItem(c *gin.Context) {
+	var req dto.PriceItemRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid price item payload", err.Error())
+		return
+	}
+
+	userID := c.MustGet("user_id").(uuid.UUID)
+	item, err := h.svc.CreatePriceItem(c.Request.Context(), req, userID, c.ClientIP())
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Failed to add price item", err.Error())
+		return
+	}
+	utils.SuccessResponse(c, http.StatusCreated, "Price item added", item)
+}
+
+func (h *Handler) UpdatePriceItem(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid price item ID format", nil)
+		return
+	}
+	var req dto.PriceItemRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid price item payload", err.Error())
+		return
+	}
+
+	userID := c.MustGet("user_id").(uuid.UUID)
+	item, err := h.svc.UpdatePriceItem(c.Request.Context(), id, req, userID, c.ClientIP())
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Failed to update price item", err.Error())
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "Price item updated", item)
+}
+
+func (h *Handler) DeletePriceItem(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid price item ID format", nil)
+		return
+	}
+
+	userID := c.MustGet("user_id").(uuid.UUID)
+	if err := h.svc.DeletePriceItem(c.Request.Context(), id, userID, c.ClientIP()); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Failed to delete price item", err.Error())
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "Price item deleted", nil)
+}
+
+// PAWN MEDIA (foto KTP, foto nasabah pegang formulir, foto barang, video)
+func (h *Handler) AddPawnMedia(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Invalid transaction ID format", nil)
+		return
+	}
+	var req dto.AddPawnMediaRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, "Data media tidak lengkap", err.Error())
+		return
+	}
+	userID := c.MustGet("user_id").(uuid.UUID)
+	media, err := h.svc.AddPawnMedia(c.Request.Context(), id, req, userID, c.ClientIP())
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusCreated, "Media tersimpan", media)
+}
+
+func (h *Handler) GetRecap(c *gin.Context) {
+	res, err := h.svc.GetRecap(c.Request.Context(), c.Query("from"), c.Query("to"))
+	if err != nil {
+		utils.ErrorResponse(c, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	utils.SuccessResponse(c, http.StatusOK, "Rekapan", res)
 }

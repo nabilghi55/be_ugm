@@ -14,7 +14,7 @@ import (
 )
 
 type MinioStorage struct {
-	Client     *minio.Client
+	Client *minio.Client
 	// PresignClient membuat link upload/lihat dengan alamat yang bisa dibuka browser
 	// (MINIO_PUBLIC_ENDPOINT). Region di-set agar tidak perlu menghubungi server saat presign.
 	PresignClient *minio.Client

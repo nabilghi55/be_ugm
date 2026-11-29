@@ -255,8 +255,10 @@ func (r *Repository) GetPawnTransactionByID(ctx context.Context, id uuid.UUID) (
 		Preload("Appraisal.Asset.Category").
 		Preload("Appraisal.Asset.Photos").
 		Preload("Disbursement").
-		Preload("Payments").
+		Preload("Payments", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Payments.Cashier").
 		Preload("Extensions").
+		Preload("Media", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
 		Where("id = ?", id).First(&tx).Error
 	if err != nil {
 		return nil, err
@@ -327,7 +329,7 @@ func (r *Repository) ListInventories(ctx context.Context, page, limit int) ([]mo
 
 func (r *Repository) GetInventoryByQRCode(ctx context.Context, qr string) (*model.Inventory, error) {
 	var inv model.Inventory
-	err := r.db.WithContext(ctx).Preload("Branch").Preload("Asset").Preload("PawnTransaction").Where("qr_code = ?", qr).First(&inv).Error
+	err := r.db.WithContext(ctx).Preload("Branch").Preload("Asset").Preload("PawnTransaction.Customer").Where("qr_code = ?", qr).First(&inv).Error
 	if err != nil {
 		return nil, err
 	}
@@ -355,4 +357,29 @@ func (r *Repository) ListAuditLogs(ctx context.Context, query dto.AuditLogQuery)
 	q.Count(&total)
 	err := q.Preload("User").Offset(offset).Limit(query.Limit).Order("created_at DESC").Find(&logs).Error
 	return logs, total, err
+}
+
+// PRICE LIST (Cek Harga)
+func (r *Repository) ListPriceItems(ctx context.Context) ([]model.PriceItem, error) {
+	var items []model.PriceItem
+	err := r.db.WithContext(ctx).Order("category, brand, market_price DESC").Find(&items).Error
+	return items, err
+}
+
+func (r *Repository) GetPriceItemByID(ctx context.Context, id uuid.UUID) (*model.PriceItem, error) {
+	var item model.PriceItem
+	err := r.db.WithContext(ctx).Where("id = ?", id).First(&item).Error
+	return &item, err
+}
+
+func (r *Repository) CreatePriceItem(ctx context.Context, item *model.PriceItem) error {
+	return r.db.WithContext(ctx).Create(item).Error
+}
+
+func (r *Repository) UpdatePriceItem(ctx context.Context, item *model.PriceItem) error {
+	return r.db.WithContext(ctx).Save(item).Error
+}
+
+func (r *Repository) DeletePriceItem(ctx context.Context, id uuid.UUID) error {
+	return r.db.WithContext(ctx).Delete(&model.PriceItem{}, "id = ?", id).Error
 }

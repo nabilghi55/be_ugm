@@ -28,12 +28,12 @@ func InitDB(cfg *config.Config) *gorm.DB {
 	db, err := gorm.Open(postgres.Open(dsn), gormConfig)
 	if err != nil {
 		log.Printf("PostgreSQL connection failed: %v. Falling back to local SQLite database (samplegadai.db)...", err)
-		
+
 		sqliteDB, errSqlite := gorm.Open(sqlite.Open("samplegadai.db"), gormConfig)
 		if errSqlite != nil {
 			log.Fatalf("Failed to initialize SQLite fallback database: %v", errSqlite)
 		}
-		
+
 		log.Println("SQLite fallback database initialized successfully")
 		AutoMigrateAndSeed(sqliteDB)
 		return sqliteDB
@@ -77,6 +77,8 @@ func AutoMigrateAndSeed(db *gorm.DB) {
 		&model.Inventory{},
 		&model.AuditLog{},
 		&model.AppSetting{},
+		&model.PriceItem{},
+		&model.PawnMedia{},
 	)
 	if err != nil {
 		log.Printf("AutoMigrate error: %v", err)
@@ -97,52 +99,16 @@ func ResetAndSeed(db *gorm.DB) {
 }
 
 func SeedInitialData(db *gorm.DB) {
-	// Seed 5 Kota Padang Branches
-	branchID1 := uuid.MustParse("00000000-0000-0000-0000-000000000001") // Nanggalo (Pusat Ops)
-	branchID2 := uuid.MustParse("00000000-0000-0000-0000-000000000002") // Pasar Raya
-	branchID3 := uuid.MustParse("00000000-0000-0000-0000-000000000003") // Azizi
-	branchID4 := uuid.MustParse("00000000-0000-0000-0000-000000000004") // Ulak Karang
-	branchID5 := uuid.MustParse("00000000-0000-0000-0000-000000000005") // Andalas
+	// Seed the single operating branch (the business starts with one branch)
+	branchID1 := uuid.MustParse("00000000-0000-0000-0000-000000000001") // Nanggalo
 
 	branchesToSeed := []model.Branch{
 		{
 			ID:       branchID1,
 			Code:     "BR-PDG-001",
 			Name:     "Cabang Nanggalo",
-			Address:  "Jl. Siteba No. 12, Nanggalo, Kota Padang (Sentral Gudang & Brankas Pusat)",
+			Address:  "Jl. Siteba No. 12, Nanggalo, Kota Padang",
 			Phone:    "0751-441122",
-			IsActive: true,
-		},
-		{
-			ID:       branchID2,
-			Code:     "BR-PDG-002",
-			Name:     "Cabang Pasar Raya",
-			Address:  "Jl. M. Yamin No. 45, Pasar Raya, Kota Padang (Sentra Grosir & Emas)",
-			Phone:    "0751-442233",
-			IsActive: true,
-		},
-		{
-			ID:       branchID3,
-			Code:     "BR-PDG-003",
-			Name:     "Cabang Azizi",
-			Address:  "Jl. Dr. Sutomo No. 88, Azizi, Kota Padang (Sentra Gadget & Elektronik)",
-			Phone:    "0751-443344",
-			IsActive: true,
-		},
-		{
-			ID:       branchID4,
-			Code:     "BR-PDG-004",
-			Name:     "Cabang Ulak Karang",
-			Address:  "Jl. Khatib Sulaiman / Ulak Karang No. 33, Kota Padang",
-			Phone:    "0751-445566",
-			IsActive: true,
-		},
-		{
-			ID:       branchID5,
-			Code:     "BR-PDG-005",
-			Name:     "Cabang Andalas",
-			Address:  "Jl. Andalas No. 102, Simpang Haru - Andalas, Kota Padang",
-			Phone:    "0751-447788",
 			IsActive: true,
 		},
 	}
@@ -160,12 +126,12 @@ func SeedInitialData(db *gorm.DB) {
 			})
 		}
 	}
-	log.Println("Seeded 5 Kota Padang branches: Nanggalo, Pasar Raya, Azizi, Ulak Karang, Andalas")
+	log.Println("Seeded branch: Cabang Nanggalo")
 
 	// Default LTV seragam 70% (hanya dibuat jika belum ada; nilai yang sudah diubah pengguna tidak ditimpa)
 	db.Where(model.AppSetting{Key: "ltv_percent"}).Attrs(model.AppSetting{Value: "70"}).FirstOrCreate(&model.AppSetting{})
 
-	// Seed User Accounts
+	// Seed the two accounts: owner (Owner app) and admin (branch Admin app)
 	hash, _ := utils.HashPassword("Admin123!")
 
 	usersToSeed := []struct {
@@ -178,81 +144,17 @@ func SeedInitialData(db *gorm.DB) {
 	}{
 		{
 			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000001"),
-			Username: "admin",
-			FullName: "Super Administrator",
-			Email:    "admin@samplegadai.com",
-			Role:     "SUPER_ADMIN",
-			BranchID: nil,
-		},
-		{
-			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000002"),
-			Username: "admin_pusat",
-			FullName: "Head Office Super Admin (Pusat Padang)",
-			Email:    "pusat@samplegadai.com",
+			Username: "owner",
+			FullName: "Owner",
+			Email:    "owner@samplegadai.com",
 			Role:     "SUPER_ADMIN",
 			BranchID: nil,
 		},
 		{
 			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000010"),
-			Username: "admin_nanggalo",
+			Username: "admin",
 			FullName: "Admin Cabang Nanggalo",
-			Email:    "nanggalo@samplegadai.com",
-			Role:     "MANAGER",
-			BranchID: &branchID1,
-		},
-		{
-			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000020"),
-			Username: "admin_pasarraya",
-			FullName: "Admin Cabang Pasar Raya",
-			Email:    "pasarraya@samplegadai.com",
-			Role:     "MANAGER",
-			BranchID: &branchID2,
-		},
-		{
-			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000030"),
-			Username: "admin_azizi",
-			FullName: "Admin Cabang Azizi",
-			Email:    "azizi@samplegadai.com",
-			Role:     "MANAGER",
-			BranchID: &branchID3,
-		},
-		{
-			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000040"),
-			Username: "admin_ulakkarang",
-			FullName: "Admin Cabang Ulak Karang",
-			Email:    "ulakkarang@samplegadai.com",
-			Role:     "MANAGER",
-			BranchID: &branchID4,
-		},
-		{
-			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000050"),
-			Username: "admin_andalas",
-			FullName: "Admin Cabang Andalas",
-			Email:    "andalas@samplegadai.com",
-			Role:     "MANAGER",
-			BranchID: &branchID5,
-		},
-		{
-			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000060"),
-			Username: "penaksir_padang",
-			FullName: "Penaksir Ahli Syariah (Certified)",
-			Email:    "penaksir@samplegadai.com",
-			Role:     "APPRAISER",
-			BranchID: &branchID1,
-		},
-		{
-			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000070"),
-			Username: "kasir_padang",
-			FullName: "Kasir Operasional & Pencairan",
-			Email:    "kasir@samplegadai.com",
-			Role:     "CASHIER",
-			BranchID: &branchID1,
-		},
-		{
-			ID:       uuid.MustParse("00000000-0000-0000-0000-000000000080"),
-			Username: "alno",
-			FullName: "Alno (Supervisor & Approval Pusat)",
-			Email:    "alno@samplegadai.com",
+			Email:    "admin@samplegadai.com",
 			Role:     "MANAGER",
 			BranchID: &branchID1,
 		},
@@ -347,4 +249,3 @@ func SeedInitialData(db *gorm.DB) {
 
 	log.Println("Database initialization completed: Clean state ready (0 customers, 0 pawns, 0 assets).")
 }
-

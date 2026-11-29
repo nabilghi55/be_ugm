@@ -8,6 +8,7 @@ import (
 )
 
 type Config struct {
+	Host                string
 	Port                string
 	AppEnv              string
 	DBHost              string
@@ -26,6 +27,10 @@ type Config struct {
 	MinioSecretKey      string
 	MinioBucketName     string
 	MinioUseSSL         bool
+	UploadDir           string
+	StorageDriver       string
+	TelegramBotToken    string
+	TelegramChatID      string
 }
 
 func LoadConfig() *Config {
@@ -34,6 +39,7 @@ func LoadConfig() *Config {
 	}
 
 	return &Config{
+		Host:                getEnv("HOST", ""),
 		Port:                getEnv("PORT", "8080"),
 		AppEnv:              getEnv("APP_ENV", "development"),
 		DBHost:              getEnv("DB_HOST", "localhost"),
@@ -52,6 +58,10 @@ func LoadConfig() *Config {
 		MinioSecretKey:      getEnv("MINIO_SECRET_KEY", "minioadmin"),
 		MinioBucketName:     getEnv("MINIO_BUCKET_NAME", "samplegadai-bucket"),
 		MinioUseSSL:         getEnv("MINIO_USE_SSL", "false") == "true",
+		UploadDir:           getEnv("UPLOAD_DIR", "uploads"),
+		StorageDriver:       getEnv("STORAGE_DRIVER", "disk"),
+		TelegramBotToken:    getEnv("TELEGRAM_BOT_TOKEN", ""),
+		TelegramChatID:      getEnv("TELEGRAM_CHAT_ID", ""),
 	}
 }
 

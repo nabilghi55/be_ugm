@@ -4,11 +4,12 @@ import (
 	"samplegadai-backend/internal/config"
 	"samplegadai-backend/internal/handler"
 	"samplegadai-backend/internal/middleware"
+	"samplegadai-backend/internal/storage"
 
 	"github.com/gin-gonic/gin"
 )
 
-func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
+func SetupRouter(cfg *config.Config, h *handler.Handler, store storage.ObjectStorage) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 	r.Use(middleware.CORS())
@@ -27,6 +28,13 @@ func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
 		api.GET("/health", func(c *gin.Context) {
 			c.JSON(200, gin.H{"status": "healthy", "service": "samplegadai-backend"})
 		})
+
+		// Signed upload/view links for KTP & asset photos (disk storage); the signature is the access check
+		if disk, ok := store.(*storage.DiskStorage); ok {
+			objects := handler.NewObjectHandler(disk)
+			api.PUT("/storage/objects/*key", objects.Upload)
+			api.GET("/storage/objects/*key", objects.View)
+		}
 
 		// Public Auth routes
 		auth := api.Group("/auth")
@@ -66,6 +74,15 @@ func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
 			protected.GET("/market-price/search", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "MANAGER"), h.SearchMarketPrice)
 			protected.POST("/appraisals", middleware.RBACMiddleware("SUPER_ADMIN", "APPRAISER", "MANAGER"), h.CreateAppraisal)
 
+			// Price list (Cek Harga): staff-maintained market prices
+			prices := protected.Group("/price-items")
+			{
+				prices.GET("", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.ListPriceItems)
+				prices.POST("", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "MANAGER"), h.CreatePriceItem)
+				prices.PUT("/:id", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "MANAGER"), h.UpdatePriceItem)
+				prices.DELETE("/:id", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "MANAGER"), h.DeletePriceItem)
+			}
+
 			// Pawn Transactions & Approvals
 			pawns := protected.Group("/pawn-transactions")
 			{
@@ -79,6 +96,7 @@ func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
 				pawns.POST("/:id/auction", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "MANAGER"), h.AuctionAction)
 				pawns.POST("/:id/mark-printed", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.MarkPrinted)
 				pawns.POST("/:id/release", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.ReleaseAsset)
+				pawns.POST("/:id/media", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.AddPawnMedia)
 			}
 
 			// Inventory & QR Scanning
@@ -112,6 +130,13 @@ func SetupRouter(cfg *config.Config, h *handler.Handler) *gin.Engine {
 
 			// Audit Logs
 			protected.GET("/audit-logs", middleware.RBACMiddleware("SUPER_ADMIN", "MANAGER"), h.ListAuditLogs)
+
+			// Bukti pembayaran
+			protected.POST("/payments/:payment_id/proof", middleware.RBACMiddleware("SUPER_ADMIN", "CASHIER", "MANAGER"), h.UploadPaymentProof)
+			protected.GET("/payments/:payment_id/proof", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "CASHIER", "MANAGER"), h.GetPaymentProof)
+
+			// Rekapan harian (owner + staf cabang)
+			protected.GET("/reports/recap", middleware.RBACMiddleware("SUPER_ADMIN", "ADMIN", "APPRAISER", "CASHIER", "MANAGER"), h.GetRecap)
 		}
 	}
 

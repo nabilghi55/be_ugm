@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -25,12 +29,12 @@ import (
 type Service struct {
 	repo         *repository.Repository
 	cfg          *config.Config
-	storage      *storage.MinioStorage
+	storage      storage.ObjectStorage
 	marketPrice  *marketprice.MarketPriceService
 	notification *notification.NotificationService
 }
 
-func NewService(repo *repository.Repository, cfg *config.Config, storage *storage.MinioStorage, marketPrice *marketprice.MarketPriceService, notif *notification.NotificationService) *Service {
+func NewService(repo *repository.Repository, cfg *config.Config, storage storage.ObjectStorage, marketPrice *marketprice.MarketPriceService, notif *notification.NotificationService) *Service {
 	return &Service{
 		repo:         repo,
 		cfg:          cfg,
@@ -180,6 +184,8 @@ func (s *Service) RefreshTokenRotation(ctx context.Context, refreshToken string)
 }
 
 // STORAGE PRESIGNED URL
+var uploadFolders = map[string]bool{"documents": true, "ktp": true, "asset-photos": true, "release-proofs": true, "pawn-media": true}
+
 func (s *Service) GeneratePresignedUpload(ctx context.Context, req dto.PresignedUploadRequest) (*dto.PresignedUploadResponse, error) {
 	ext := "jpg"
 	switch req.ContentType {
@@ -187,6 +193,8 @@ func (s *Service) GeneratePresignedUpload(ctx context.Context, req dto.Presigned
 		ext = "png"
 	case "image/webp":
 		ext = "webp"
+	case "application/pdf":
+		ext = "pdf"
 	case "video/mp4":
 		ext = "mp4"
 	case "video/quicktime":
@@ -200,6 +208,9 @@ func (s *Service) GeneratePresignedUpload(ctx context.Context, req dto.Presigned
 	folder := req.Folder
 	if folder == "" {
 		folder = "documents"
+	}
+	if !uploadFolders[folder] {
+		return nil, errors.New("folder upload tidak dikenal")
 	}
 
 	objectKey := fmt.Sprintf("%s/%d_%s.%s", folder, time.Now().UnixNano(), uuid.New().String()[:8], ext)
@@ -447,7 +458,16 @@ func (s *Service) CreateAppraisal(ctx context.Context, req dto.CreateAppraisalRe
 
 // PAWN TRANSACTION & APPROVAL & DISBURSEMENT SERVICE
 func (s *Service) GetPawnTransaction(ctx context.Context, id uuid.UUID) (*model.PawnTransaction, error) {
-	return s.repo.GetPawnTransactionByID(ctx, id)
+	pawn, err := s.repo.GetPawnTransactionByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for i := range pawn.Media {
+		if url, err := s.storage.GeneratePresignedViewURL(ctx, pawn.Media[i].ObjectKey, 60); err == nil {
+			pawn.Media[i].ViewURL = url
+		}
+	}
+	return pawn, nil
 }
 
 func (s *Service) ListPawnTransactions(ctx context.Context, status, search string, page, limit int) ([]model.PawnTransaction, int64, error) {
@@ -676,12 +696,14 @@ func (s *Service) DisburseLoan(ctx context.Context, pawnID uuid.UUID, req dto.Di
 			return err
 		}
 
-		// Create or update stored inventory record
+		// Create or update stored inventory record at the location chosen by the admin
+		warehouse, rack, box := valueOr(req.Warehouse, "Gudang Utama"), valueOr(req.Rack, "Rak A1"), valueOr(req.Box, "Box 01")
 		var existingInv model.Inventory
 		if errInv := tx.Where("asset_id = ?", pawn.Appraisal.AssetID).First(&existingInv).Error; errInv == nil {
 			existingInv.PawnTransactionID = &pawn.ID
 			existingInv.Status = "STORED"
 			existingInv.BranchID = pawn.BranchID
+			existingInv.Warehouse, existingInv.Rack, existingInv.Box = warehouse, rack, box
 			if existingInv.QRCode == "" {
 				existingInv.QRCode = fmt.Sprintf("QR-%s", pawn.PawnNumber)
 			}
@@ -691,9 +713,9 @@ func (s *Service) DisburseLoan(ctx context.Context, pawnID uuid.UUID, req dto.Di
 		} else {
 			inv := &model.Inventory{
 				BranchID:          pawn.BranchID,
-				Warehouse:         "Gudang Utama",
-				Rack:              "Rak A1",
-				Box:               "Box 01",
+				Warehouse:         warehouse,
+				Rack:              rack,
+				Box:               box,
 				AssetID:           pawn.Appraisal.AssetID,
 				PawnTransactionID: &pawn.ID,
 				Status:            "STORED",
@@ -713,6 +735,13 @@ func (s *Service) DisburseLoan(ctx context.Context, pawnID uuid.UUID, req dto.Di
 
 	s.LogAudit(ctx, &cashierID, "DISBURSE", "PAWN_TRANSACTION", pawn.ID.String(), nil, pawn, ip)
 	return pawn, nil
+}
+
+func valueOr(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(value)
 }
 
 // PAYMENT & INTEREST ENGINE & EXTENSION & PAYOFF
@@ -837,6 +866,7 @@ func (s *Service) ProcessPayment(ctx context.Context, pawnID uuid.UUID, req dto.
 			TotalAmount:       totalAmount,
 			PaymentMethod:     req.PaymentMethod,
 			ReferenceNumber:   req.ReferenceNumber,
+			Notes:             strings.TrimSpace(req.Notes),
 			ProcessedBy:       &cashierID,
 			CreatedAt:         time.Now(),
 		}
@@ -977,7 +1007,7 @@ func (s *Service) GetDashboardSummary(ctx context.Context) (*dto.DashboardSummar
 
 	// Nilai agunan = harga taksiran penaksir untuk gadai yang masih berjalan
 	db.Raw(`SELECT COALESCE(sum(ap.appraiser_price),0) FROM pawn_transactions p JOIN appraisals ap ON ap.id = p.appraisal_id
-		WHERE p.status IN `+active).Scan(&summary.TotalAssetMarketValue)
+		WHERE p.status IN ` + active).Scan(&summary.TotalAssetMarketValue)
 
 	return &summary, nil
 }
@@ -1132,4 +1162,119 @@ func (s *Service) AuctionAction(ctx context.Context, pawnID uuid.UUID, req dto.A
 	s.LogAudit(ctx, &actorID, action, "PAWN_TRANSACTION", pawn.ID.String(),
 		map[string]interface{}{"status": oldStatus}, map[string]interface{}{"action": req.Action, "note": note}, ip)
 	return s.repo.GetPawnTransactionByID(ctx, pawnID)
+}
+
+// PAYMENT PROOF (bukti bayar): photo of the transfer slip / signed nota, kept on the server's disk.
+var proofExtensions = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".pdf": true}
+
+func (s *Service) SavePaymentProof(ctx context.Context, paymentID uuid.UUID, file *multipart.FileHeader, userID uuid.UUID, ip string) (*model.Payment, error) {
+	var payment model.Payment
+	if err := s.repo.DB().WithContext(ctx).First(&payment, "id = ?", paymentID).Error; err != nil {
+		return nil, errors.New("payment not found")
+	}
+
+	ext := strings.ToLower(filepath.Ext(file.Filename))
+	if !proofExtensions[ext] {
+		return nil, errors.New("bukti harus berupa foto (jpg/png/webp) atau pdf")
+	}
+	if file.Size > 10<<20 {
+		return nil, errors.New("ukuran bukti maksimal 10 MB")
+	}
+
+	dir := filepath.Join(s.cfg.UploadDir, "payments")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf("%s-%d%s", payment.ID, time.Now().Unix(), ext)
+	if err := saveUploadedFile(file, filepath.Join(dir, name)); err != nil {
+		return nil, err
+	}
+
+	old := payment.ProofFile
+	if err := s.repo.DB().WithContext(ctx).Model(&payment).Update("proof_file", name).Error; err != nil {
+		return nil, err
+	}
+	if old != "" {
+		_ = os.Remove(filepath.Join(dir, old))
+	}
+	payment.ProofFile = name
+	s.LogAudit(ctx, &userID, "UPLOAD_PROOF", "PAYMENT", payment.ID.String(), nil, map[string]string{"proof_file": name}, ip)
+	return &payment, nil
+}
+
+func (s *Service) PaymentProofPath(ctx context.Context, paymentID uuid.UUID) (string, error) {
+	var payment model.Payment
+	if err := s.repo.DB().WithContext(ctx).First(&payment, "id = ?", paymentID).Error; err != nil || payment.ProofFile == "" {
+		return "", errors.New("bukti pembayaran tidak ditemukan")
+	}
+	return filepath.Join(s.cfg.UploadDir, "payments", filepath.Base(payment.ProofFile)), nil
+}
+
+func saveUploadedFile(file *multipart.FileHeader, dst string) error {
+	src, err := file.Open()
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	_, err = io.Copy(out, src)
+	return err
+}
+
+// PRICE LIST (Cek Harga)
+func (s *Service) ListPriceItems(ctx context.Context) ([]model.PriceItem, error) {
+	return s.repo.ListPriceItems(ctx)
+}
+
+func applyPriceItemRequest(item *model.PriceItem, req dto.PriceItemRequest) {
+	item.Category = req.Category
+	item.Brand = strings.TrimSpace(req.Brand)
+	item.Model = strings.TrimSpace(req.Model)
+	item.Variant = strings.TrimSpace(req.Variant)
+	item.MarketPrice = req.MarketPrice
+	item.LTVPercent = req.LTVPercent
+	if item.LTVPercent == 0 {
+		item.LTVPercent = 70
+	}
+	item.Notes = strings.TrimSpace(req.Notes)
+}
+
+func (s *Service) CreatePriceItem(ctx context.Context, req dto.PriceItemRequest, actorID uuid.UUID, ip string) (*model.PriceItem, error) {
+	item := &model.PriceItem{CreatedBy: &actorID}
+	applyPriceItemRequest(item, req)
+	if err := s.repo.CreatePriceItem(ctx, item); err != nil {
+		return nil, err
+	}
+	s.LogAudit(ctx, &actorID, "CREATE", "PRICE_ITEM", item.ID.String(), nil, item, ip)
+	return item, nil
+}
+
+func (s *Service) UpdatePriceItem(ctx context.Context, id uuid.UUID, req dto.PriceItemRequest, actorID uuid.UUID, ip string) (*model.PriceItem, error) {
+	item, err := s.repo.GetPriceItemByID(ctx, id)
+	if err != nil {
+		return nil, errors.New("price item not found")
+	}
+	old := *item
+	applyPriceItemRequest(item, req)
+	if err := s.repo.UpdatePriceItem(ctx, item); err != nil {
+		return nil, err
+	}
+	s.LogAudit(ctx, &actorID, "UPDATE", "PRICE_ITEM", item.ID.String(), old, item, ip)
+	return item, nil
+}
+
+func (s *Service) DeletePriceItem(ctx context.Context, id uuid.UUID, actorID uuid.UUID, ip string) error {
+	item, err := s.repo.GetPriceItemByID(ctx, id)
+	if err != nil {
+		return errors.New("price item not found")
+	}
+	if err := s.repo.DeletePriceItem(ctx, id); err != nil {
+		return err
+	}
+	s.LogAudit(ctx, &actorID, "DELETE", "PRICE_ITEM", id.String(), item, nil, ip)
+	return nil
 }

@@ -13,9 +13,9 @@ type LoginRequest struct {
 }
 
 type LoginResponse struct {
-	AccessToken  string    `json:"access_token"`
-	RefreshToken string    `json:"refresh_token"`
-	User         UserDTO   `json:"user"`
+	AccessToken  string  `json:"access_token"`
+	RefreshToken string  `json:"refresh_token"`
+	User         UserDTO `json:"user"`
 }
 
 type RefreshTokenRequest struct {
@@ -25,8 +25,6 @@ type RefreshTokenRequest struct {
 type ForgotPasswordRequest struct {
 	Email string `json:"email" binding:"required,email"`
 }
-
-
 
 type UserDTO struct {
 	ID        uuid.UUID  `json:"id"`
@@ -38,8 +36,6 @@ type UserDTO struct {
 	IsActive  bool       `json:"is_active"`
 	LastLogin *time.Time `json:"last_login_at,omitempty"`
 }
-
-
 
 // Branch DTOs
 type BranchDTO struct {
@@ -228,6 +224,10 @@ type DisbursementRequest struct {
 	BankName        string `json:"bank_name"`
 	AccountNumber   string `json:"account_number"`
 	ReferenceNumber string `json:"reference_number"`
+	// Optional storage location; defaults to Gudang Utama / Rak A1 / Box 01 when empty.
+	Warehouse string `json:"warehouse"`
+	Rack      string `json:"rack"`
+	Box       string `json:"box"`
 }
 
 // Payment DTOs
@@ -258,6 +258,7 @@ type CreatePaymentRequest struct {
 	Amount          int64  `json:"amount" binding:"required"`
 	PaymentMethod   string `json:"payment_method" binding:"required"`
 	ReferenceNumber string `json:"reference_number"`
+	Notes           string `json:"notes"`
 }
 
 // Asset Release DTOs
@@ -428,4 +429,43 @@ type ReportSummary struct {
 	Branches         []BranchReport  `json:"branches"`
 	Daily            []DailyCashflow `json:"daily"`
 	Categories       []CategoryShare `json:"categories"`
+}
+
+// Price list (Cek Harga) DTOs
+type PriceItemRequest struct {
+	Category    string `json:"category" binding:"required,oneof=Handphone Laptop Kendaraan Emas Elektronik"`
+	Brand       string `json:"brand" binding:"required"`
+	Model       string `json:"model" binding:"required"`
+	Variant     string `json:"variant"`
+	MarketPrice int64  `json:"market_price" binding:"required,gt=0"`
+	LTVPercent  int    `json:"ltv_percent" binding:"omitempty,min=1,max=95"`
+	Notes       string `json:"notes"`
+}
+
+// AddPawnMediaRequest attaches an uploaded file (see /storage/presigned-upload, folder "pawn-media").
+type AddPawnMediaRequest struct {
+	MediaType string `json:"media_type" binding:"required"` // KTP, HOLDING_FORM, ITEM, VIDEO
+	ObjectKey string `json:"object_key" binding:"required"`
+}
+
+// RecapDay is one row of the daily recap (rekapan harian).
+type RecapDay struct {
+	Date          string `json:"date"`
+	NewPawns      int    `json:"new_pawns"`
+	Principal     int64  `json:"principal"`       // pokok pinjaman yang dicairkan
+	StorageFeeNew int64  `json:"storage_fee_new"` // jasa penitipan dipotong saat pencairan
+	CashOut       int64  `json:"cash_out"`        // uang diserahkan ke nasabah (pokok - jasa)
+	Extensions    int    `json:"extensions"`      // jumlah perpanjangan
+	StorageFeeExt int64  `json:"storage_fee_ext"` // jasa penitipan dari perpanjangan
+	Payoffs       int    `json:"payoffs"`         // jumlah pelunasan / tebus
+	PrincipalBack int64  `json:"principal_back"`  // pokok kembali dari pelunasan
+	OtherIncome   int64  `json:"other_income"`    // bunga/denda/lain-lain dari pembayaran
+	CashIn        int64  `json:"cash_in"`         // total uang masuk dari pembayaran
+}
+
+type RecapResponse struct {
+	From   string     `json:"from"`
+	To     string     `json:"to"`
+	Days   []RecapDay `json:"days"`
+	Totals RecapDay   `json:"totals"`
 }

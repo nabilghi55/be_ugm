@@ -30,25 +30,27 @@ func main() {
 	db := database.InitDB(cfg)
 	database.RunMigrations(db, "migrations/000001_init_schema.up.sql")
 
-	// 3. Init MinIO Storage & Market Price Engine & Notifications
-	minioStorage := storage.NewMinioStorage(cfg)
+	// 3. Init Object Storage (disk or MinIO) & Market Price Engine & Notifications
+	objectStorage := storage.New(cfg)
 	marketPriceSvc := marketprice.NewMarketPriceService(db)
 	notifSvc := notification.NewNotificationService()
 
 	// 4. Init Layers: Repository -> Service -> Handler
 	repo := repository.NewRepository(db)
-	svc := service.NewService(repo, cfg, minioStorage, marketPriceSvc, notifSvc)
+	svc := service.NewService(repo, cfg, objectStorage, marketPriceSvc, notifSvc)
 	h := handler.NewHandler(svc)
 
 	// 5. Setup Router & Graceful Shutdown Server
-	router := route.SetupRouter(cfg, h)
+	router := route.SetupRouter(cfg, h, objectStorage)
 
 	srv := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:    cfg.Host + ":" + cfg.Port,
+		Handler: router,
+		// Long enough for a 50 MB pawn video over a branch's mobile connection.
+		ReadHeaderTimeout: 15 * time.Second,
+		ReadTimeout:       10 * time.Minute,
+		WriteTimeout:      10 * time.Minute,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {

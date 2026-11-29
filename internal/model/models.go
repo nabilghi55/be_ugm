@@ -33,13 +33,13 @@ type User struct {
 }
 
 type RefreshToken struct {
-	ID               uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
-	UserID           uuid.UUID `gorm:"type:uuid;not null" json:"user_id"`
-	TokenHash        string    `gorm:"type:varchar(255);uniqueIndex;not null" json:"-"`
-	ExpiresAt        time.Time `json:"expires_at"`
-	IsRevoked        bool      `gorm:"default:false" json:"is_revoked"`
-	ReplacedByToken  string    `gorm:"type:varchar(255)" json:"-"`
-	CreatedAt        time.Time `json:"created_at"`
+	ID              uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	UserID          uuid.UUID `gorm:"type:uuid;not null" json:"user_id"`
+	TokenHash       string    `gorm:"type:varchar(255);uniqueIndex;not null" json:"-"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	IsRevoked       bool      `gorm:"default:false" json:"is_revoked"`
+	ReplacedByToken string    `gorm:"type:varchar(255)" json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type PasswordReset struct {
@@ -52,34 +52,34 @@ type PasswordReset struct {
 }
 
 type Customer struct {
-	ID                            uuid.UUID          `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
-	CustomerCode                  string             `gorm:"type:varchar(30);uniqueIndex;not null" json:"customer_code"`
-	NIK                           string             `gorm:"type:varchar(20);uniqueIndex;not null" json:"nik"`
-	FullName                      string             `gorm:"type:varchar(100);not null" json:"full_name"`
-	BirthPlace                    string             `gorm:"type:varchar(50)" json:"birth_place"`
-	BirthDate                     *time.Time         `json:"birth_date"`
-	Gender                        string             `gorm:"type:varchar(10)" json:"gender"`
-	Address                       string             `gorm:"type:text" json:"address"`
-	Province                      string             `gorm:"type:varchar(50)" json:"province"`
-	City                          string             `gorm:"type:varchar(50)" json:"city"`
-	District                      string             `gorm:"type:varchar(50)" json:"district"`
-	Village                       string             `gorm:"type:varchar(50)" json:"village"`
-	Phone                         string             `gorm:"type:varchar(30);not null" json:"phone"`
-	WhatsApp                      string             `gorm:"column:whatsapp;type:varchar(30)" json:"whatsapp"`
-	Email                         string             `gorm:"type:varchar(100)" json:"email"`
-	Occupation                    string             `gorm:"type:varchar(50)" json:"occupation"`
-	MotherMaidenName              string             `gorm:"type:varchar(100)" json:"mother_maiden_name"`
-	EmergencyContactName          string             `gorm:"type:varchar(100)" json:"emergency_contact_name"`
-	EmergencyContactPhone         string             `gorm:"type:varchar(30)" json:"emergency_contact_phone"`
-	EmergencyContactRelationship  string             `gorm:"type:varchar(50)" json:"emergency_contact_relationship"`
+	ID                           uuid.UUID  `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	CustomerCode                 string     `gorm:"type:varchar(30);uniqueIndex;not null" json:"customer_code"`
+	NIK                          string     `gorm:"type:varchar(20);uniqueIndex;not null" json:"nik"`
+	FullName                     string     `gorm:"type:varchar(100);not null" json:"full_name"`
+	BirthPlace                   string     `gorm:"type:varchar(50)" json:"birth_place"`
+	BirthDate                    *time.Time `json:"birth_date"`
+	Gender                       string     `gorm:"type:varchar(10)" json:"gender"`
+	Address                      string     `gorm:"type:text" json:"address"`
+	Province                     string     `gorm:"type:varchar(50)" json:"province"`
+	City                         string     `gorm:"type:varchar(50)" json:"city"`
+	District                     string     `gorm:"type:varchar(50)" json:"district"`
+	Village                      string     `gorm:"type:varchar(50)" json:"village"`
+	Phone                        string     `gorm:"type:varchar(30);not null" json:"phone"`
+	WhatsApp                     string     `gorm:"column:whatsapp;type:varchar(30)" json:"whatsapp"`
+	Email                        string     `gorm:"type:varchar(100)" json:"email"`
+	Occupation                   string     `gorm:"type:varchar(50)" json:"occupation"`
+	MotherMaidenName             string     `gorm:"type:varchar(100)" json:"mother_maiden_name"`
+	EmergencyContactName         string     `gorm:"type:varchar(100)" json:"emergency_contact_name"`
+	EmergencyContactPhone        string     `gorm:"type:varchar(30)" json:"emergency_contact_phone"`
+	EmergencyContactRelationship string     `gorm:"type:varchar(50)" json:"emergency_contact_relationship"`
 	// Status risiko nasabah: LANCAR | PERINGATAN | BLACKLIST (BLACKLIST diblokir dari gadai baru)
-	RiskStatus                    string             `gorm:"type:varchar(20);not null;default:'LANCAR'" json:"risk_status"`
-	RiskNote                      string             `gorm:"type:text" json:"risk_note"`
-	RiskUpdatedAt                 *time.Time         `json:"risk_updated_at"`
-	RiskUpdatedBy                 *uuid.UUID         `gorm:"type:uuid" json:"risk_updated_by"`
-	Documents                     []CustomerDocument `gorm:"foreignKey:CustomerID" json:"documents,omitempty"`
-	CreatedAt                     time.Time          `json:"created_at"`
-	UpdatedAt                     time.Time          `json:"updated_at"`
+	RiskStatus    string             `gorm:"type:varchar(20);not null;default:'LANCAR'" json:"risk_status"`
+	RiskNote      string             `gorm:"type:text" json:"risk_note"`
+	RiskUpdatedAt *time.Time         `json:"risk_updated_at"`
+	RiskUpdatedBy *uuid.UUID         `gorm:"type:uuid" json:"risk_updated_by"`
+	Documents     []CustomerDocument `gorm:"foreignKey:CustomerID" json:"documents,omitempty"`
+	CreatedAt     time.Time          `json:"created_at"`
+	UpdatedAt     time.Time          `json:"updated_at"`
 }
 
 type CustomerDocument struct {
@@ -115,31 +115,31 @@ type CategoryChecklist struct {
 }
 
 type Asset struct {
-	ID                  uuid.UUID          `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
-	AssetCode           string             `gorm:"type:varchar(30);uniqueIndex;not null" json:"asset_code"`
-	CategoryID          uuid.UUID          `gorm:"type:uuid;not null" json:"category_id"`
-	Category            *AssetCategory     `gorm:"foreignKey:CategoryID" json:"category,omitempty"`
-	Subcategory         string             `gorm:"type:varchar(50)" json:"subcategory"`
-	Brand               string             `gorm:"type:varchar(50);not null" json:"brand"`
-	Model               string             `gorm:"type:varchar(100);not null" json:"model"`
-	Variant             string             `gorm:"type:varchar(100)" json:"variant"`
-	SerialNumber        string             `gorm:"type:varchar(100)" json:"serial_number"`
-	IMEI                string             `gorm:"type:varchar(50)" json:"imei"`
-	Year                int                `json:"year"`
-	Color               string             `gorm:"type:varchar(30)" json:"color"`
-	Specification       string             `gorm:"type:text" json:"specification"`
-	Accessories         string             `gorm:"type:text" json:"accessories"`
-	LicensePlate        string             `gorm:"type:varchar(30);index" json:"license_plate"`
-	ChassisNumber       string             `gorm:"type:varchar(50)" json:"chassis_number"`
-	EngineNumber        string             `gorm:"type:varchar(50)" json:"engine_number"`
-	PhysicalCondition   string             `gorm:"type:varchar(20)" json:"physical_condition"`
-	FunctionalCondition string             `gorm:"type:varchar(20)" json:"functional_condition"`
-	PurchasePrice       int64              `json:"purchase_price"`
-	Notes               string             `gorm:"type:text" json:"notes"`
-	Photos              []AssetPhoto       `gorm:"foreignKey:AssetID" json:"photos,omitempty"`
-	Inspections         []AssetInspection  `gorm:"foreignKey:AssetID" json:"inspections,omitempty"`
-	CreatedAt           time.Time          `json:"created_at"`
-	UpdatedAt           time.Time          `json:"updated_at"`
+	ID                  uuid.UUID         `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	AssetCode           string            `gorm:"type:varchar(30);uniqueIndex;not null" json:"asset_code"`
+	CategoryID          uuid.UUID         `gorm:"type:uuid;not null" json:"category_id"`
+	Category            *AssetCategory    `gorm:"foreignKey:CategoryID" json:"category,omitempty"`
+	Subcategory         string            `gorm:"type:varchar(50)" json:"subcategory"`
+	Brand               string            `gorm:"type:varchar(50);not null" json:"brand"`
+	Model               string            `gorm:"type:varchar(100);not null" json:"model"`
+	Variant             string            `gorm:"type:varchar(100)" json:"variant"`
+	SerialNumber        string            `gorm:"type:varchar(100)" json:"serial_number"`
+	IMEI                string            `gorm:"type:varchar(50)" json:"imei"`
+	Year                int               `json:"year"`
+	Color               string            `gorm:"type:varchar(30)" json:"color"`
+	Specification       string            `gorm:"type:text" json:"specification"`
+	Accessories         string            `gorm:"type:text" json:"accessories"`
+	LicensePlate        string            `gorm:"type:varchar(30);index" json:"license_plate"`
+	ChassisNumber       string            `gorm:"type:varchar(50)" json:"chassis_number"`
+	EngineNumber        string            `gorm:"type:varchar(50)" json:"engine_number"`
+	PhysicalCondition   string            `gorm:"type:varchar(20)" json:"physical_condition"`
+	FunctionalCondition string            `gorm:"type:varchar(20)" json:"functional_condition"`
+	PurchasePrice       int64             `json:"purchase_price"`
+	Notes               string            `gorm:"type:text" json:"notes"`
+	Photos              []AssetPhoto      `gorm:"foreignKey:AssetID" json:"photos,omitempty"`
+	Inspections         []AssetInspection `gorm:"foreignKey:AssetID" json:"inspections,omitempty"`
+	CreatedAt           time.Time         `json:"created_at"`
+	UpdatedAt           time.Time         `json:"updated_at"`
 }
 
 type AssetPhoto struct {
@@ -210,37 +210,38 @@ type ApprovalRule struct {
 }
 
 type PawnTransaction struct {
-	ID               uuid.UUID     `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
-	PawnNumber       string        `gorm:"type:varchar(30);uniqueIndex;not null" json:"pawn_number"`
-	CustomerID       uuid.UUID     `gorm:"type:uuid;not null" json:"customer_id"`
-	Customer         *Customer     `gorm:"foreignKey:CustomerID" json:"customer,omitempty"`
-	BranchID         uuid.UUID     `gorm:"type:uuid;not null" json:"branch_id"`
-	Branch           *Branch       `gorm:"foreignKey:BranchID" json:"branch,omitempty"`
-	AppraisalID      uuid.UUID     `gorm:"type:uuid;not null" json:"appraisal_id"`
-	Appraisal        *Appraisal    `gorm:"foreignKey:AppraisalID" json:"appraisal,omitempty"`
-	PrincipalAmount  int64         `gorm:"not null" json:"principal_amount"`
-	InterestRate     float64       `gorm:"type:numeric(5,2);not null" json:"interest_rate"`
-	InterestAmount   int64         `gorm:"default:0" json:"interest_amount"`
-	AdministrationFee int64        `gorm:"not null" json:"administration_fee"`
-	StorageFee       int64         `gorm:"not null" json:"storage_fee"`
-	PenaltyRate      float64       `gorm:"type:numeric(5,2);not null" json:"penalty_rate"`
-	LoanDate         time.Time     `gorm:"type:date;not null" json:"loan_date"`
-	DueDate          time.Time     `gorm:"type:date;not null" json:"due_date"`
-	GracePeriod      int           `gorm:"default:7" json:"grace_period"`
-	Status           string        `gorm:"type:varchar(30);not null;default:'DRAFT'" json:"status"`
-	RequestedBy      *uuid.UUID    `gorm:"type:uuid" json:"requested_by"`
-	ApprovedBy       *uuid.UUID    `gorm:"type:uuid" json:"approved_by"`
-	ApprovedByUser   *User         `gorm:"foreignKey:ApprovedBy" json:"approved_by_user,omitempty"`
-	ApprovedAt       *time.Time    `json:"approved_at"`
-	ApprovalNotes    string        `gorm:"type:text" json:"approval_notes"`
-	NotaPrintedAt    *time.Time    `json:"nota_printed_at"` // kapan nota SBG pertama kali dicetak
-	AuctionMarkedAt  *time.Time    `json:"auction_marked_at"` // kapan ditandai Siap Lelang
-	AuctionNote      string        `gorm:"type:text" json:"auction_note"`
-	Disbursement     *Disbursement `gorm:"foreignKey:PawnTransactionID" json:"disbursement,omitempty"`
-	Payments         []Payment     `gorm:"foreignKey:PawnTransactionID" json:"payments,omitempty"`
-	Extensions       []PawnExtension `gorm:"foreignKey:PawnTransactionID" json:"extensions,omitempty"`
-	CreatedAt        time.Time     `json:"created_at"`
-	UpdatedAt        time.Time     `json:"updated_at"`
+	ID                uuid.UUID       `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	PawnNumber        string          `gorm:"type:varchar(30);uniqueIndex;not null" json:"pawn_number"`
+	CustomerID        uuid.UUID       `gorm:"type:uuid;not null" json:"customer_id"`
+	Customer          *Customer       `gorm:"foreignKey:CustomerID" json:"customer,omitempty"`
+	BranchID          uuid.UUID       `gorm:"type:uuid;not null" json:"branch_id"`
+	Branch            *Branch         `gorm:"foreignKey:BranchID" json:"branch,omitempty"`
+	AppraisalID       uuid.UUID       `gorm:"type:uuid;not null" json:"appraisal_id"`
+	Appraisal         *Appraisal      `gorm:"foreignKey:AppraisalID" json:"appraisal,omitempty"`
+	PrincipalAmount   int64           `gorm:"not null" json:"principal_amount"`
+	InterestRate      float64         `gorm:"type:numeric(5,2);not null" json:"interest_rate"`
+	InterestAmount    int64           `gorm:"default:0" json:"interest_amount"`
+	AdministrationFee int64           `gorm:"not null" json:"administration_fee"`
+	StorageFee        int64           `gorm:"not null" json:"storage_fee"`
+	PenaltyRate       float64         `gorm:"type:numeric(5,2);not null" json:"penalty_rate"`
+	LoanDate          time.Time       `gorm:"type:date;not null" json:"loan_date"`
+	DueDate           time.Time       `gorm:"type:date;not null" json:"due_date"`
+	GracePeriod       int             `gorm:"default:7" json:"grace_period"`
+	Status            string          `gorm:"type:varchar(30);not null;default:'DRAFT'" json:"status"`
+	RequestedBy       *uuid.UUID      `gorm:"type:uuid" json:"requested_by"`
+	ApprovedBy        *uuid.UUID      `gorm:"type:uuid" json:"approved_by"`
+	ApprovedByUser    *User           `gorm:"foreignKey:ApprovedBy" json:"approved_by_user,omitempty"`
+	ApprovedAt        *time.Time      `json:"approved_at"`
+	ApprovalNotes     string          `gorm:"type:text" json:"approval_notes"`
+	NotaPrintedAt     *time.Time      `json:"nota_printed_at"`   // kapan nota SBG pertama kali dicetak
+	AuctionMarkedAt   *time.Time      `json:"auction_marked_at"` // kapan ditandai Siap Lelang
+	AuctionNote       string          `gorm:"type:text" json:"auction_note"`
+	Disbursement      *Disbursement   `gorm:"foreignKey:PawnTransactionID" json:"disbursement,omitempty"`
+	Payments          []Payment       `gorm:"foreignKey:PawnTransactionID" json:"payments,omitempty"`
+	Extensions        []PawnExtension `gorm:"foreignKey:PawnTransactionID" json:"extensions,omitempty"`
+	Media             []PawnMedia     `gorm:"foreignKey:PawnTransactionID" json:"media,omitempty"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
 }
 
 type Disbursement struct {
@@ -268,8 +269,11 @@ type Payment struct {
 	TotalAmount       int64      `gorm:"not null" json:"total_amount"`
 	PaymentMethod     string     `gorm:"type:varchar(30);not null" json:"payment_method"`
 	ReferenceNumber   string     `gorm:"type:varchar(100)" json:"reference_number"`
+	Notes             string     `gorm:"type:text" json:"notes"`
+	ProofFile         string     `gorm:"type:varchar(255)" json:"proof_file,omitempty"` // bukti bayar, stored under UPLOAD_DIR
 	ProcessedBy       *uuid.UUID `gorm:"type:uuid" json:"processed_by"`
 	ReceiptPrintedAt  *time.Time `json:"receipt_printed_at"` // kapan bukti bayar pertama kali dicetak
+	Cashier           *User      `gorm:"foreignKey:ProcessedBy" json:"cashier,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
 }
 
@@ -289,14 +293,14 @@ type PawnExtension struct {
 }
 
 type AssetRelease struct {
-	ID                uuid.UUID  `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
-	PawnTransactionID uuid.UUID  `gorm:"type:uuid;uniqueIndex;not null" json:"pawn_transaction_id"`
-	ReceiverName      string     `gorm:"type:varchar(100);not null" json:"receiver_name"`
-	ReceiverIDNumber  string     `gorm:"type:varchar(50)" json:"receiver_id_number"`
-	ProofObjectKey    string     `gorm:"type:varchar(255)" json:"proof_object_key"`
-	ProcessedBy       uuid.UUID  `gorm:"type:uuid;not null" json:"processed_by"`
-	ReleasedAt        time.Time  `json:"released_at"`
-	Notes             string     `gorm:"type:text" json:"notes"`
+	ID                uuid.UUID `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	PawnTransactionID uuid.UUID `gorm:"type:uuid;uniqueIndex;not null" json:"pawn_transaction_id"`
+	ReceiverName      string    `gorm:"type:varchar(100);not null" json:"receiver_name"`
+	ReceiverIDNumber  string    `gorm:"type:varchar(50)" json:"receiver_id_number"`
+	ProofObjectKey    string    `gorm:"type:varchar(255)" json:"proof_object_key"`
+	ProcessedBy       uuid.UUID `gorm:"type:uuid;not null" json:"processed_by"`
+	ReleasedAt        time.Time `json:"released_at"`
+	Notes             string    `gorm:"type:text" json:"notes"`
 }
 
 type Inventory struct {
@@ -335,4 +339,33 @@ type AppSetting struct {
 	Value     string     `gorm:"type:text;not null" json:"value"`
 	UpdatedBy *uuid.UUID `gorm:"type:uuid" json:"updated_by"`
 	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// PriceItem is a market price entry added by staff from the "Cek Harga" page,
+// on top of the built-in catalog shipped with the frontend.
+type PriceItem struct {
+	ID          uuid.UUID  `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	Category    string     `gorm:"type:varchar(30);not null;index" json:"category"`
+	Brand       string     `gorm:"type:varchar(60);not null" json:"brand"`
+	Model       string     `gorm:"type:varchar(120);not null" json:"model"`
+	Variant     string     `gorm:"type:varchar(120)" json:"variant"`
+	MarketPrice int64      `gorm:"not null" json:"market_price"`
+	LTVPercent  int        `gorm:"not null;default:70" json:"ltv_percent"`
+	Notes       string     `gorm:"type:text" json:"notes"`
+	CreatedBy   *uuid.UUID `gorm:"type:uuid" json:"created_by,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// PawnMedia is evidence captured when an item is pawned: the customer's KTP, the customer holding the
+// signed paper form (Surat Perjanjian Gadai), item photos and a statement / item-condition video.
+type PawnMedia struct {
+	ID                uuid.UUID  `gorm:"type:uuid;default:uuid_generate_v4();primaryKey" json:"id"`
+	PawnTransactionID uuid.UUID  `gorm:"type:uuid;not null;index" json:"pawn_transaction_id"`
+	MediaType         string     `gorm:"type:varchar(20);not null" json:"media_type"` // KTP, HOLDING_FORM, ITEM, VIDEO
+	ObjectKey         string     `gorm:"type:varchar(255);not null" json:"object_key"`
+	ViewURL           string     `gorm:"-" json:"view_url,omitempty"`
+	TelegramSentAt    *time.Time `json:"telegram_sent_at,omitempty"`
+	CreatedBy         *uuid.UUID `gorm:"type:uuid" json:"created_by,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
