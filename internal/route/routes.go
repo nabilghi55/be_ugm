@@ -112,9 +112,10 @@ func SetupRouter(cfg *config.Config, h *handler.Handler, store storage.ObjectSto
 			// Akun sendiri
 			protected.POST("/auth/change-password", h.ChangePassword)
 
-			// Kelola pengguna (lihat: Super Admin & Manager, ubah: Super Admin)
+			// Kelola pengguna. Lihat & tambah: Super Admin dan Manager (Manager hanya staf cabangnya sendiri,
+			// dicek di service). Ubah & reset password: Super Admin.
 			protected.GET("/users", middleware.RBACMiddleware("SUPER_ADMIN", "MANAGER"), h.ListUsers)
-			protected.POST("/users", middleware.RBACMiddleware("SUPER_ADMIN"), h.CreateUser)
+			protected.POST("/users", middleware.RBACMiddleware("SUPER_ADMIN", "MANAGER"), h.CreateUser)
 			protected.PUT("/users/:id", middleware.RBACMiddleware("SUPER_ADMIN"), h.UpdateUser)
 			protected.POST("/users/:id/reset-password", middleware.RBACMiddleware("SUPER_ADMIN"), h.ResetUserPassword)
 

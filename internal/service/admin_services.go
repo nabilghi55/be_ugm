@@ -16,6 +16,34 @@ import (
 
 var validRoles = map[string]bool{"SUPER_ADMIN": true, "ADMIN": true, "MANAGER": true, "APPRAISER": true, "CASHIER": true}
 
+// Role yang boleh dibuat Manager: hanya staf di bawahnya, supaya tidak bisa membuat akun setara / di atasnya.
+var managerCreatableRoles = map[string]bool{"ADMIN": true, "APPRAISER": true, "CASHIER": true}
+
+// resolveNewUserBranch memeriksa hak pembuat akun dan menentukan cabang akun baru.
+// Role & cabang pembuat dibaca dari database, bukan dari token, supaya perubahan hak langsung berlaku.
+func resolveNewUserBranch(actor *model.User, role string, requested *uuid.UUID) (*uuid.UUID, error) {
+	if !actor.IsActive {
+		return nil, errors.New("akun Anda sudah nonaktif")
+	}
+	switch actor.Role {
+	case "SUPER_ADMIN":
+		return requested, nil
+	case "MANAGER":
+		if !managerCreatableRoles[role] {
+			return nil, errors.New("manager hanya boleh menambah admin, penaksir, atau kasir")
+		}
+		if actor.BranchID == nil {
+			return nil, errors.New("akun Anda belum terhubung ke cabang, hubungi owner")
+		}
+		if requested != nil && *requested != *actor.BranchID {
+			return nil, errors.New("manager hanya boleh menambah pengguna di cabangnya sendiri")
+		}
+		return actor.BranchID, nil
+	default:
+		return nil, errors.New("Anda tidak berhak menambah pengguna")
+	}
+}
+
 // ---------- Password ----------
 
 func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, req dto.ChangePasswordRequest, ip string) error {
@@ -62,6 +90,14 @@ func (s *Service) CreateUser(ctx context.Context, req dto.CreateUserRequest, act
 	if !validRoles[req.Role] {
 		return nil, errors.New("role tidak dikenal")
 	}
+	actor, err := s.repo.GetUserByID(ctx, actorID)
+	if err != nil {
+		return nil, errors.New("user tidak ditemukan")
+	}
+	branchID, err := resolveNewUserBranch(actor, req.Role, req.BranchID)
+	if err != nil {
+		return nil, err
+	}
 	if err := validatePassword(req.Password); err != nil {
 		return nil, err
 	}
@@ -74,7 +110,7 @@ func (s *Service) CreateUser(ctx context.Context, req dto.CreateUserRequest, act
 		Email:        strings.TrimSpace(req.Email),
 		FullName:     strings.TrimSpace(req.FullName),
 		Role:         req.Role,
-		BranchID:     req.BranchID,
+		BranchID:     branchID,
 		PasswordHash: hash,
 		IsActive:     true,
 	}
